@@ -4,13 +4,15 @@
 #   1: identity  — project · repo · session · vim · git · PR/MR · model/effort/fast · version
 #   2: telemetry — context bar · cost + burn · prompt cache · lines ± · duration · rate limits
 #   3: ccusage   — cross-session: today / block (session cost lives on line 2)
+#                  · otel-lgtm update notice
 #
 # Segments carry a tier (0 essential, 1 useful, 2 extra). If a line does not fit
 # $COLUMNS, the highest tier is dropped and the line rebuilt, so overflow eats the
 # least valuable segment rather than truncating whatever happens to be last.
 #
 # Previous versions: statusline.sh.bak-2026-06-11 (single-line),
-#                    statusline.sh.bak-2026-09-05 (3-line, pre-prompt_cache)
+#                    statusline.sh.bak-2026-09-05 (3-line, pre-prompt_cache),
+#                    statusline.sh.bak-2026-09-23 (pre-update-notice)
 
 # ${#s} must count CHARACTERS (UTF-8 ctype) for the width logic, while printf/awk
 # must keep a "." decimal point. LC_ALL=C would give bytes, so set the two apart.
@@ -492,6 +494,28 @@ if [ -n "$ccusage_raw" ]; then
   else
     # Unrecognized format (ccusage changed its layout): show it rather than lose it
     seg 3 0 "$ccusage_raw" "${DIM}${ccusage_raw}${RESET}"
+  fi
+fi
+
+# otel-lgtm update notice, from ~/.local/bin/otel-lgtm-update-check (daily timer).
+# One line "<level>|<short>|<detail>", written only after a check that fully
+# succeeded, so its mtime is the last good check: past 3 days the checker has
+# stopped, and that must not read as "no updates". Security and pending (a CVE
+# fix no otel-lgtm release bundles yet) are tier 0 so they survive trimming.
+UPD_NOTICE="${XDG_CACHE_HOME:-$HOME/.cache}/otel-lgtm-updates/notice"
+if [ -f "$UPD_NOTICE" ]; then
+  upd_age=$(( $(date +%s) - $(stat -c %Y "$UPD_NOTICE" 2>/dev/null || echo 0) ))
+  IFS='|' read -r upd_level upd_text _ < "$UPD_NOTICE" || true
+  upd_text=${upd_text//\\/}                 # emitted through %b: no escapes
+  if [ "$upd_age" -gt 259200 ]; then
+    upd_stale="update check stale ($(( upd_age / 86400 ))d)"
+    seg 3 1 "$upd_stale" "${FG_YELLOW}${upd_stale}${RESET}"
+  elif [ -n "$upd_text" ]; then
+    case "$upd_level" in
+      security) seg 3 0 "⚠ ${upd_text}" "${BOLD}${FG_RED}⚠ ${upd_text}${RESET}" ;;
+      pending)  seg 3 0 "$upd_text" "${FG_YELLOW}${upd_text}${RESET}" ;;
+      *)        seg 3 2 "$upd_text" "${DIM}${upd_text}${RESET}" ;;
+    esac
   fi
 fi
 
