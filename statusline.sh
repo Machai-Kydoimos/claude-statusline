@@ -3,8 +3,8 @@
 # Receives JSON via stdin; outputs a 3-line status display:
 #   1: identity  — project · repo · session · vim · git · PR/MR · model/effort/fast · version
 #   2: telemetry — context bar · cost + burn · prompt cache · lines ± · duration · rate limits
-#   3: ccusage   — cross-session: today / block (session cost lives on line 2)
-#                  · otel-lgtm update notice
+#   3: cost      — cross-session, from Loki: today · this 5-hour window · last hour
+#                  (self-checked against line 2's cost) · otel-lgtm update notice
 #
 # Segments carry a tier (0 essential, 1 useful, 2 extra). If a line does not fit
 # $COLUMNS, the highest tier is dropped and the line rebuilt, so overflow eats the
@@ -12,7 +12,8 @@
 #
 # Previous versions: statusline.sh.bak-2026-06-11 (single-line),
 #                    statusline.sh.bak-2026-09-05 (3-line, pre-prompt_cache),
-#                    statusline.sh.bak-2026-09-23 (pre-update-notice)
+#                    statusline.sh.bak-2026-09-23 (pre-update-notice),
+#                    statusline.sh.bak-2026-09-23-pre-loki (ccusage line 3, printf %b)
 
 # ${#s} must count CHARACTERS (UTF-8 ctype) for the width logic, while printf/awk
 # must keep a "." decimal point. LC_ALL=C would give bytes, so set the two apart.
@@ -23,23 +24,27 @@ case "$LC_CTYPE" in *[Uu][Tt][Ff]*) ;; *) export LC_CTYPE=C.UTF-8 ;; esac
 
 input=$(cat)
 
-# ── ANSI color helpers (literal escapes; interpreted by printf %b at emit) ────
-RESET="\033[0m"
-BOLD="\033[1m"
-DIM="\033[2m"
+# ── ANSI colors, as real escape bytes ────────────────────────────────────────
+# Lines are printed with %s, never %b: %b also interprets backslashes in payload
+# text, and a session title containing "\c" cut line 1 short.
+ESC=$'\033'
+BEL=$'\a'
+RESET="${ESC}[0m"
+BOLD="${ESC}[1m"
+DIM="${ESC}[2m"
 
-FG_GREEN="\033[32m"
-FG_YELLOW="\033[33m"
-FG_RED="\033[31m"
-FG_CYAN="\033[36m"
-FG_MAGENTA="\033[35m"
-FG_BLUE="\033[34m"
-FG_WHITE="\033[37m"
-FG_BRIGHT_WHITE="\033[97m"
+FG_GREEN="${ESC}[32m"
+FG_YELLOW="${ESC}[33m"
+FG_RED="${ESC}[31m"
+FG_CYAN="${ESC}[36m"
+FG_MAGENTA="${ESC}[35m"
+FG_BLUE="${ESC}[34m"
+FG_WHITE="${ESC}[37m"
+FG_BRIGHT_WHITE="${ESC}[97m"
 
-BG_RED="\033[41m"
-BG_YELLOW="\033[43m"
-BG_GREEN="\033[42m"
+BG_RED="${ESC}[41m"
+BG_YELLOW="${ESC}[43m"
+BG_GREEN="${ESC}[42m"
 
 SEP="${DIM}│${RESET}"
 SEP_W=3                      # " │ " as seen on screen
@@ -67,10 +72,9 @@ color_by_pct_inv() {
   fi
 }
 
-# ── Helper: progress bar (10 cells), optional dim cliff marker at <cliff>% ───
-# The marker sits BETWEEN cells, so a bar carrying one is 11 columns wide.
+# ── Helper: progress bar (10 cells) ─────────────────────────────────────────
 progress_bar() {
-  local pct="$1" cliff="$2"
+  local pct="$1"
   local width=10 int_pct filled empty i bar="" color
   int_pct=$(printf "%.0f" "$pct" 2>/dev/null) || int_pct=0
   filled=$(( int_pct * width / 100 ))
@@ -80,15 +84,7 @@ progress_bar() {
   color=$(color_by_pct "$pct")
   for (( i=0; i<filled; i++ )); do bar="${bar}█"; done
   for (( i=0; i<empty;  i++ )); do bar="${bar}░"; done
-  if [ -n "$cliff" ]; then
-    local cell=$(( cliff * width / 100 ))
-    if [ "$cell" -gt 0 ] && [ "$cell" -lt "$width" ]; then
-      printf "%b%s%b%b╎%b%b%s%b" \
-        "$color" "${bar:0:cell}" "$RESET" "$DIM" "$RESET" "$color" "${bar:cell}" "$RESET"
-      return
-    fi
-  fi
-  printf "%b%s%b" "$color" "$bar" "$RESET"
+  printf '%s%s%s' "$color" "$bar" "$RESET"
 }
 
 # ── Helper: humanize milliseconds → "1h32m" / "12m" / "45s" ─────────────────
@@ -103,11 +99,20 @@ humanize_ms() {
 
 # ── Helper: humanize a future unix timestamp → "2h50m" / "43m" / "3d" ───────
 humanize_until() {
-  local secs=$(( $1 - $(date +%s) ))
+  local secs=$(( $1 - EPOCHSECONDS ))
   [ "$secs" -le 0 ] && return 1
   if   [ "$secs" -ge 86400 ]; then printf "%dd" $(( secs / 86400 ))
   elif [ "$secs" -ge 3600 ];  then printf "%dh%02dm" $(( secs / 3600 )) $(( secs % 3600 / 60 ))
   else                             printf "%dm" $(( secs / 60 ))
+  fi
+}
+
+# ── Helper: token count → "950" / "122k" / "1.2M" ─────────────────────────────
+humanize_tokens() {
+  local n=$1
+  if   [ "$n" -ge 1000000 ]; then printf '%d.%dM' $(( n / 1000000 )) $(( n % 1000000 / 100000 ))
+  elif [ "$n" -ge 1000 ];    then printf '%dk' $(( n / 1000 ))
+  else                            printf '%d' "$n"
   fi
 }
 
@@ -153,16 +158,19 @@ emit() {
     if [ "$first" -eq 1 ]; then out="${_P[i]}"; first=0
     else out="${out} ${SEP} ${_P[i]}"; fi
   done
-  [ -n "$out" ] && printf "%b\n" "$out"
+  [ -n "$out" ] && printf '%s\n' "$out"
 }
 
 # ── Parse all JSON fields in a single jq call ────────────────────────────────
 # NOTE: (x // "") would turn `false` into "" — jq's // treats false as absent,
 # so fast_mode / prompt_cache.warm would read as unset exactly when they matter.
-# Only null may collapse to "".
+# Only null may collapse to "". Control characters are stripped: this text is
+# printed to the terminal.
 eval "$(printf '%s' "$input" | jq -r '
-  def v(x): (if x == null then "" else x end) | tostring | @sh;
+  def v(x): (if x == null then "" else x end) | tostring | gsub("[[:cntrl:]]"; "") | @sh;
   "model_name="    + v(.model.display_name),
+  "session_id="    + v(.session_id),
+  "transcript="    + v(.transcript_path),
   "cc_version="    + v(.version),
   "session_name="  + v(.session_name),
   "vim_mode="      + v(.vim.mode),
@@ -183,7 +191,6 @@ eval "$(printf '%s' "$input" | jq -r '
   "pr_url="        + v(.pr.url),
   "used_pct="      + v(.context_window.used_percentage),
   "ctx_size="      + v(.context_window.context_window_size),
-  "over_200k="     + v(.exceeds_200k_tokens),
   "cost_usd="      + v(.cost.total_cost_usd),
   "dur_ms="        + v(.cost.total_duration_ms),
   "api_ms="        + v(.cost.total_api_duration_ms),
@@ -196,6 +203,7 @@ eval "$(printf '%s' "$input" | jq -r '
   "pc_misses="     + v(.prompt_cache.misses),
   "pc_expires="    + v(.prompt_cache.expires_at),
   "pc_cause="      + v(.prompt_cache.last_miss_cause.causes[0]?),
+  "pc_recache="    + v(.prompt_cache.recache_tokens_if_cold),
   "five_pct="      + v(.rate_limits.five_hour.used_percentage),
   "five_reset="    + v(.rate_limits.five_hour.resets_at),
   "week_pct="      + v(.rate_limits.seven_day.used_percentage),
@@ -203,6 +211,7 @@ eval "$(printf '%s' "$input" | jq -r '
   "spend_pct="     + v(.rate_limits.spend_limit.used_percentage),
   "spend_reset="   + v(.rate_limits.spend_limit.resets_at)
 ' 2>/dev/null)"
+now=$EPOCHSECONDS
 
 # ══ LINE 1: identity ══════════════════════════════════════════════════════
 
@@ -227,9 +236,9 @@ fi
 # only place it is drawn.
 if [ -n "$vim_mode" ]; then
   case "$vim_mode" in
-    INSERT) vim_color="${BG_GREEN}\033[30m" ;;
-    NORMAL) vim_color="${BG_YELLOW}\033[30m" ;;
-    *)      vim_color="${BG_RED}\033[30m" ;;
+    INSERT) vim_color="${BG_GREEN}${ESC}[30m" ;;
+    NORMAL) vim_color="${BG_YELLOW}${ESC}[30m" ;;
+    *)      vim_color="${BG_RED}${ESC}[30m" ;;
   esac
   seg 1 0 " ${vim_mode} " "${vim_color} ${vim_mode} ${RESET}"
 fi
@@ -275,8 +284,8 @@ if [ -n "$pr_num" ]; then
   esac
   pr_label="${pr_sym}${pr_num}${pr_suffix}"
   if [ -n "$pr_url" ]; then
-    # OSC-8 hyperlink, BEL-terminated (no backslashes to survive printf %b)
-    seg 1 1 "$pr_label" "\033]8;;${pr_url}\007${pr_color}${pr_label}${RESET}\033]8;;\007"
+    # OSC-8 hyperlink, BEL-terminated
+    seg 1 1 "$pr_label" "${ESC}]8;;${pr_url}${BEL}${pr_color}${pr_label}${RESET}${ESC}]8;;${BEL}"
   else
     seg 1 1 "$pr_label" "${pr_color}${pr_label}${RESET}"
   fi
@@ -298,7 +307,7 @@ if [ -n "$model_name" ]; then
     model_ren="${model_ren} ${DOT} ${effort_color}effort:${effort}${RESET}"
   fi
   if [ "$fast_mode" = "true" ]; then
-    model_vis="${model_vis} · fast"
+    model_vis="${model_vis} · ⚡fast "      # ⚡ is 2 columns: the space counts the 2nd
     model_ren="${model_ren} ${DOT} ${FG_YELLOW}⚡fast${RESET}"
   fi
   if [ "$thinking" = "true" ]; then
@@ -323,18 +332,14 @@ fi
 
 # ══ LINE 2: telemetry ═════════════════════════════════════════════════════
 
-# Context window: bar, %, window size, and the 200k long-context pricing cliff
+# Context window: bar, %, window size. No 200k marker: Claude 4.6 and later price
+# the whole 1M window at the standard rate.
 if [ -n "$used_pct" ]; then
-  cliff=""; bar_w=10
-  if [ -n "$ctx_size" ] && [ "$ctx_size" -gt 200000 ] 2>/dev/null; then
-    cliff=$(( 200000 * 100 / ctx_size ))
-    [ "$cliff" -gt 0 ] && [ "$cliff" -lt 100 ] && bar_w=11
-  fi
-  bar=$(progress_bar "$used_pct" "$cliff")
+  bar=$(progress_bar "$used_pct")
   color=$(color_by_pct "$used_pct")
   pct_str=$(printf "%.1f" "$used_pct" 2>/dev/null)
   ctx_vis="ctx "; ctx_ren="${DIM}ctx${RESET} "
-  ctx_vis="${ctx_vis}$(printf '%*s' "$bar_w" '')"
+  ctx_vis="${ctx_vis}$(printf '%*s' 10 '')"
   ctx_ren="${ctx_ren}${bar}"
   ctx_vis="${ctx_vis} ${pct_str}%"
   ctx_ren="${ctx_ren} ${color}${pct_str}%${RESET}"
@@ -342,10 +347,6 @@ if [ -n "$used_pct" ]; then
     size_h=$(awk -v s="$ctx_size" 'BEGIN { if (s >= 1000000) printf "%gM", s/1000000; else printf "%gk", s/1000 }')
     ctx_vis="${ctx_vis} / ${size_h}"
     ctx_ren="${ctx_ren}${DIM} / ${size_h}${RESET}"
-  fi
-  if [ "$over_200k" = "true" ]; then
-    ctx_vis="${ctx_vis} 200k+"
-    ctx_ren="${ctx_ren} ${FG_YELLOW}200k+${RESET}"
   fi
   seg 2 0 "$ctx_vis" "$ctx_ren"
 fi
@@ -367,8 +368,18 @@ fi
 # A cold prefix re-bills the whole context at write price on the next request.
 if [ "$pc_observed" = "true" ]; then
   if [ "$pc_warm" = "false" ]; then
-    cause="${pc_cause:-unknown}"
-    seg 2 0 "cache COLD (${cause})" "${BOLD}${FG_RED}cache COLD${RESET} ${DIM}(${cause})${RESET}"
+    # Cold because the TTL ran out (expires_at in the past) or because the last
+    # response carried no cache tokens (expires_at null). last_miss_cause is about
+    # the previous miss, so it only explains the second case.
+    if [ -n "$pc_expires" ] && [ "$pc_expires" -le "$now" ] 2>/dev/null; then cause="expired"
+    else cause="${pc_cause:-no cache tokens}"; fi
+    pc_vis="cache COLD (${cause})"; pc_ren="${BOLD}${FG_RED}cache COLD${RESET} ${DIM}(${cause})${RESET}"
+    # What it costs: the next turn re-caches this many tokens
+    if [ -n "$pc_recache" ] && [ "$pc_recache" -gt 0 ] 2>/dev/null; then
+      rc_h=$(humanize_tokens "$pc_recache")
+      pc_vis="${pc_vis} re-caches ${rc_h}"; pc_ren="${pc_ren} ${FG_YELLOW}re-caches ${rc_h}${RESET}"
+    fi
+    seg 2 0 "$pc_vis" "$pc_ren"
   elif [ -n "$pc_hit" ]; then
     hit_pct=$(awk -v h="$pc_hit" 'BEGIN { printf "%.0f", h * 100 }')
     hcolor=$(color_by_pct_inv "$hit_pct")
@@ -376,12 +387,15 @@ if [ "$pc_observed" = "true" ]; then
     # Under 10 minutes of TTL left, the countdown matters more than the TTL label
     warn=""
     if [ -n "$pc_expires" ]; then
-      left=$(( pc_expires - $(date +%s) ))
+      left=$(( pc_expires - now ))
       if [ "$left" -gt 0 ] && [ "$left" -lt 600 ]; then
         warn=$(humanize_until "$pc_expires")
       fi
     fi
     if [ -n "$warn" ]; then
+      if [ -n "$pc_recache" ] && [ "$pc_recache" -gt 0 ] 2>/dev/null; then
+        warn="${warn} ($(humanize_tokens "$pc_recache"))"     # what going cold would re-cache
+      fi
       pc_vis="${pc_vis} cold in ${warn}"; pc_ren="${pc_ren} ${FG_YELLOW}cold in ${warn}${RESET}"
     elif [ -n "$pc_ttl" ]; then
       pc_vis="${pc_vis} ${pc_ttl}"; pc_ren="${pc_ren} ${DIM}${pc_ttl}${RESET}"
@@ -410,91 +424,115 @@ if [ -n "$dur_ms" ] && [ "$dur_ms" != "0" ]; then
   seg 2 2 "$dur_vis" "$dur_ren"
 fi
 
-# Rate limits: 5-hour / 7-day windows (+ gateway spend limit) with countdowns
+# Rate limits: 5-hour / 7-day windows (+ gateway spend limit) with countdowns.
+# Pace: at the rate used so far in the window, when does it reach 100%? A red
+# "out 40m" appears only when that comes before the reset. Early in a window the
+# projection is noise, so it waits 15 min (5h) or 12 h (7d).
 rl_vis=""; rl_ren=""
 add_limit() {
-  local label="$1" pct="$2" reset="$3" until_str=""
+  local label="$1" pct="$2" reset="$3" window="${4:-}" settle="${5:-}" until_str="" out=""
   [ -z "$pct" ] && return 0
   local c; c=$(color_by_pct "$pct")
   local p; p=$(printf "%.0f" "$pct")
   [ -n "$reset" ] && until_str=$(humanize_until "$reset")
   [ -n "$until_str" ] && until_str="(${until_str})"
+  if [ -n "$window" ] && [ -n "$reset" ] && [ "$p" -gt 0 ] && [ "$p" -lt 100 ]; then
+    local left=$(( reset - now )) elapsed t
+    elapsed=$(( window - left ))
+    if [ "$left" -gt 0 ] && [ "$elapsed" -ge "$settle" ]; then
+      t=$(( elapsed * (100 - p) / p ))
+      [ "$t" -lt "$left" ] && out=" out $(humanize_until $(( now + t + 60 )))"
+    fi
+  fi
   [ -n "$rl_vis" ] && { rl_vis="${rl_vis} "; rl_ren="${rl_ren} "; }
-  rl_vis="${rl_vis}${label}:${p}%${until_str}"
-  rl_ren="${rl_ren}${DIM}${label}:${RESET}${c}${p}%${RESET}${DIM}${until_str}${RESET}"
+  rl_vis="${rl_vis}${label}:${p}%${until_str}${out}"
+  rl_ren="${rl_ren}${DIM}${label}:${RESET}${c}${p}%${RESET}${DIM}${until_str}${RESET}${out:+${BOLD}${FG_RED}${out}${RESET}}"
 }
-add_limit "5h" "$five_pct"  "$five_reset"
-add_limit "7d" "$week_pct"  "$week_reset"
+add_limit "5h" "$five_pct"  "$five_reset" 18000  900
+add_limit "7d" "$week_pct"  "$week_reset" 604800 43200
 add_limit "spend" "$spend_pct" "$spend_reset"
 [ -n "$rl_vis" ] && seg 2 0 "$rl_vis" "$rl_ren"
 
-# ══ LINE 3: ccusage cross-session costs (today / block) ════════════════════
-# Pinned 20.0.20: 20.0.11 reports $0.00 for today/block. --no-cache is REQUIRED —
-# ccusage's own statusline cache serves zeros for those same fields in every
-# version tested. That costs ~136ms, so the fetch is cached here instead and
-# refreshed in the background; the render never blocks on it.
-CCU_VER="20.0.20"
-CCU_TTL=30          # serve from cache for this long
-CCU_STALE=300       # older than this: too stale to show, fetch synchronously
-CCU_DIR="$HOME/.claude/cache"
-CCU_CACHE="$CCU_DIR/statusline-ccusage.txt"
-CCU_STAMP="$CCU_DIR/statusline-ccusage.stamp"
+# ══ LINE 3: cross-session cost, from Loki ═════════════════════════════════
+# The api_request events Claude Code exports carry its own per-request cost, so
+# they add up to what line 2 shows for this session, and they include headless
+# (claude -p) runs. One request returns four labelled sums: today (since local
+# midnight), this 5-hour limit window, the last hour, and this session. The last
+# is a self-check: staying below line 2's cost for 20 s means events are not
+# arriving (collector down, or this session not exporting) and today is only a
+# floor; the grace period covers Claude Code's 5-second export batches. A
+# failure never shows as $0: unreachable, a query error, and falling behind each
+# say so.
+LOKI_URL=${STATUSLINE_LOKI_URL:-http://127.0.0.1:3000/api/datasources/proxy/uid/loki/loki/api/v1/query}
+LOKI_SEL='{service_name="claude-code"} | event_name="api_request"'
+loki_sum() {   # <label> <extra filter> <range in seconds>
+  printf 'label_replace(sum(sum_over_time(%s%s | unwrap cost_usd [%ss])), "w", "%s", "", "")' \
+    "$LOKI_SEL" "$2" "$3" "$1"
+}
+printf -v tz '%(%z)T' -1                    # "+0200": local midnight without forking date
+since_midnight=$(( (now + (10#${tz:1:2} * 3600 + 10#${tz:3:2} * 60) * ${tz:0:1}1) % 86400 ))
+l_today=0 l_h1=0 l_w5h="" l_session="" loki_err="" behind=""
+q="$(loki_sum today '' $(( since_midnight > 0 ? since_midnight : 1 ))) or $(loki_sum h1 '' 3600)"
+if [ -n "$five_reset" ] && [ "$five_reset" -gt "$now" ] 2>/dev/null; then
+  l_w5h=0
+  q="$q or $(loki_sum w5h '' $(( now - (five_reset - 18000) )))"
+fi
+if [[ $session_id =~ ^[0-9a-f-]+$ ]]; then
+  l_session=0
+  born=$(stat -c %W "$transcript" 2>/dev/null)          # transcript birth = session start
+  [[ $born =~ ^[1-9][0-9]*$ ]] || born=$(( now - 604800 ))
+  q="$q or $(loki_sum session " | session_id=\"$session_id\"" $(( now - born + 60 )))"
+fi
+loki_resp=$(curl -s -m 1 --get "$LOKI_URL" --data-urlencode "query=$q" -w $'\n%{http_code}' 2>/dev/null)
+loki_rc=$?
+loki_code=${loki_resp##*$'\n'}
+case $loki_rc in
+  0) if [ "$loki_code" != 200 ]; then loki_err="loki error ${loki_code}"
+     else
+       while IFS='=' read -r k val; do
+         case $k in
+           today) l_today=$val ;; h1) l_h1=$val ;; w5h) l_w5h=$val ;; session) l_session=$val ;;
+           error) loki_err="loki error" ;;
+         esac
+       done < <(printf '%s' "${loki_resp%$'\n'*}" | jq -r 'if .status == "success"
+                  then (.data.result[] | "\(.metric.w)=\(.value[1])") else "error=" end' 2>/dev/null || echo "error=")
+     fi ;;
+  28) loki_err="telemetry timed out" ;;
+  *)  loki_err="telemetry unreachable" ;;
+esac
 
-BUN="$HOME/.bun/bin/bun"
-[ -x "$BUN" ] || BUN=$(command -v bun 2>/dev/null)
-
-ccusage_raw=""
-if [ -n "$BUN" ]; then
-  mkdir -p "$CCU_DIR" 2>/dev/null
-  ccu_fetch() {
-    printf '%s' "$input" | "$BUN" x "ccusage@${CCU_VER}" statusline \
-      --no-cache --cost-source cc > "$CCU_CACHE.$$" 2>/dev/null
-    [ -s "$CCU_CACHE.$$" ] && mv -f "$CCU_CACHE.$$" "$CCU_CACHE"
-    rm -f "$CCU_CACHE.$$" 2>/dev/null
-  }
-  now=$(date +%s)
-  age=$CCU_STALE
-  if [ -s "$CCU_CACHE" ]; then
-    mtime=$(stat -c %Y "$CCU_CACHE" 2>/dev/null || echo 0)
-    age=$(( now - mtime ))
+# Self-check: this session's Loki sum against line 2's cost, in thousandths of $
+if [ -z "$loki_err" ] && [ -n "$l_session" ] && [ -n "$cost_usd" ]; then
+  behind_file="${XDG_RUNTIME_DIR:-/tmp}/claude-statusline-loki-${session_id}"
+  printf -v cc_m '%.0f' "${cost_usd}e3" 2>/dev/null || cc_m=0
+  printf -v lk_m '%.0f' "${l_session}e3" 2>/dev/null || lk_m=0
+  gap=$(( cc_m - lk_m ))
+  if [ "$gap" -gt 5 ]; then
+    first=""; [ -f "$behind_file" ] && read -r first < "$behind_file"
+    if [[ ! $first =~ ^[0-9]+$ ]]; then first=$now; printf '%s\n' "$now" > "$behind_file"; fi
+    [ $(( now - first )) -ge 20 ] && printf -v behind '%d.%02d' $(( gap / 1000 )) $(( gap % 1000 / 10 ))
+  elif [ -f "$behind_file" ]; then
+    rm -f "$behind_file"
   fi
-  if [ "$age" -ge "$CCU_STALE" ]; then
-    touch "$CCU_STAMP" 2>/dev/null
-    ccu_fetch                                   # nothing usable to show: block once
-  elif [ "$age" -ge "$CCU_TTL" ]; then
-    stamp=0
-    [ -f "$CCU_STAMP" ] && stamp=$(stat -c %Y "$CCU_STAMP" 2>/dev/null || echo 0)
-    if [ $(( now - stamp )) -ge "$CCU_TTL" ]; then
-      touch "$CCU_STAMP" 2>/dev/null           # claim the refresh so renders don't pile up
-      ( ccu_fetch ) >/dev/null 2>&1 &          # stdout detached: never holds our pipe open
-      disown 2>/dev/null
-    fi
-  fi
-  ccusage_raw=$(cat "$CCU_CACHE" 2>/dev/null)
 fi
 
-# Keep only what lines 1-2 do not already say: today, block, block burn rate.
-if [ -n "$ccusage_raw" ]; then
-  ccu_today=""; ccu_block=""; ccu_left=""; ccu_rate=""
-  [[ $ccusage_raw =~ \$([0-9][0-9,.]*)[[:space:]]+today ]]  && ccu_today="${BASH_REMATCH[1]}"
-  [[ $ccusage_raw =~ \$([0-9][0-9,.]*)[[:space:]]+block ]]  && ccu_block="${BASH_REMATCH[1]}"
-  [[ $ccusage_raw =~ block[^(]*\(([^)]*)\) ]]               && ccu_left="${BASH_REMATCH[1]}"
-  [[ $ccusage_raw =~ \$([0-9][0-9,.]*)/hr ]]                && ccu_rate="${BASH_REMATCH[1]}"
-  if [ -n "$ccu_today" ]; then
-    seg 3 0 "today \$${ccu_today}" "${DIM}today${RESET} ${FG_WHITE}\$${ccu_today}${RESET}"
-    if [ -n "$ccu_block" ]; then
-      bl_vis="block \$${ccu_block}"; bl_ren="${DIM}block${RESET} ${FG_WHITE}\$${ccu_block}${RESET}"
-      if [ -n "$ccu_left" ]; then
-        bl_vis="${bl_vis} (${ccu_left})"; bl_ren="${bl_ren} ${DIM}(${ccu_left})${RESET}"
-      fi
-      seg 3 1 "$bl_vis" "$bl_ren"
-    fi
-    [ -n "$ccu_rate" ] && [ "$ccu_rate" != "0.00" ] && \
-      seg 3 2 "🔥 \$${ccu_rate}/h " "${FG_YELLOW}🔥 \$${ccu_rate}/h${RESET}"
+money() { printf -v "$1" '%.2f' "$2" 2>/dev/null || printf -v "$1" '?'; }
+if [ -n "$loki_err" ]; then
+  seg 3 0 "⚠ ${loki_err}" "${BOLD}${FG_RED}⚠ ${loki_err}${RESET}"
+else
+  money m_today "$l_today"
+  if [ -n "$behind" ]; then
+    seg 3 0 "today ≥\$${m_today} ⚠ loki −\$${behind}" \
+      "${DIM}today${RESET} ${FG_WHITE}≥\$${m_today}${RESET} ${FG_YELLOW}⚠ loki −\$${behind}${RESET}"
   else
-    # Unrecognized format (ccusage changed its layout): show it rather than lose it
-    seg 3 0 "$ccusage_raw" "${DIM}${ccusage_raw}${RESET}"
+    seg 3 0 "today \$${m_today}" "${DIM}today${RESET} ${FG_WHITE}\$${m_today}${RESET}"
   fi
+  if [ -n "$l_w5h" ]; then
+    money m_w5h "$l_w5h"
+    seg 3 1 "5h \$${m_w5h}" "${DIM}5h${RESET} ${FG_WHITE}\$${m_w5h}${RESET}"
+  fi
+  money m_h1 "$l_h1"
+  [ "$m_h1" != "0.00" ] && seg 3 2 "🔥 \$${m_h1}/h " "${FG_YELLOW}🔥 \$${m_h1}/h${RESET}"
 fi
 
 # otel-lgtm update notice, from ~/.local/bin/otel-lgtm-update-check (daily timer).
@@ -504,9 +542,9 @@ fi
 # fix no otel-lgtm release bundles yet) are tier 0 so they survive trimming.
 UPD_NOTICE="${XDG_CACHE_HOME:-$HOME/.cache}/otel-lgtm-updates/notice"
 if [ -f "$UPD_NOTICE" ]; then
-  upd_age=$(( $(date +%s) - $(stat -c %Y "$UPD_NOTICE" 2>/dev/null || echo 0) ))
+  upd_age=$(( now - $(stat -c %Y "$UPD_NOTICE" 2>/dev/null || echo 0) ))
   IFS='|' read -r upd_level upd_text _ < "$UPD_NOTICE" || true
-  upd_text=${upd_text//\\/}                 # emitted through %b: no escapes
+  upd_text=${upd_text//[[:cntrl:]]/}         # no control characters to the terminal
   if [ "$upd_age" -gt 259200 ]; then
     upd_stale="update check stale ($(( upd_age / 86400 ))d)"
     seg 3 1 "$upd_stale" "${FG_YELLOW}${upd_stale}${RESET}"
