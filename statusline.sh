@@ -3,9 +3,9 @@
 # Receives JSON via stdin; outputs a 3-line status display:
 #   1: identity  — project (+ added dirs) · repo · session · vim · git · worktree (+ the
 #                  branch it came from) · PR/MR · model/effort/fast · version
-#   2: telemetry — context (bar, exact %, tokens) · cost + burn · prompt cache (state, then
-#                  misses by cause, tokens re-cached, rebuilds) · lines ± · duration ·
-#                  rate limits (countdown, allowance, run-out projection)
+#   2: telemetry — context (bar, exact %, tokens, last request's growth) · cost + burn ·
+#                  prompt cache (state, then misses by cause, tokens re-cached, rebuilds) ·
+#                  lines ± · duration · rate limits (countdown, allowance, run-out projection)
 #   3: cost      — cross-session, from Loki, narrow to wide: this prompt (requests; agents,
 #                  aux) · last hour · this 5-hour window · today (headless, agents, aux) ·
 #                  this 7-day window · API errors in the last hour · otel-lgtm update
@@ -22,7 +22,10 @@
 #                    statusline.sh.bak-2026-09-05 (3-line, pre-prompt_cache),
 #                    statusline.sh.bak-2026-09-23 (pre-update-notice),
 #                    statusline.sh.bak-2026-09-23-pre-loki (ccusage line 3, printf %b),
-#                    statusline.sh.bak-2026-10-10 (pre per-prompt and per-source costs)
+#                    statusline.sh.bak-2026-10-10 (pre per-prompt and per-source costs),
+#                    statusline.sh.bak-2026-10-26 (pre context growth, pre ShellCheck-clean)
+#
+# `shellcheck statusline.sh` reports nothing, and should keep reporting nothing.
 
 # ${#s} must count CHARACTERS (UTF-8 ctype) for the width logic, while printf/awk
 # must keep a "." decimal point. LC_ALL=C would give bytes, so set the two apart.
@@ -169,7 +172,7 @@ emit() {
       if [ "$n" -gt 0 ]; then
         if [ "${_G[i]}" -eq 1 ]; then w=$(( w + 1 )); else w=$(( w + SEP_W )); fi
       fi
-      w=$(( w + ${_W[i]} )); n=$(( n + 1 ))
+      w=$(( w + _W[i] )); n=$(( n + 1 ))
     done
     [ "$w" -le "$limit" ] && break
     victim=-1; vt=0
@@ -191,6 +194,17 @@ emit() {
 }
 
 # ── Parse all JSON fields in a single jq call ────────────────────────────────
+# The variables it sets, declared because ShellCheck cannot see inside eval. A name
+# missing here is flagged where it is used unguarded (SC2154); one nothing uses any
+# more is flagged here (SC2034).
+declare model_name session_id prompt_id transcript cc_version session_name vim_mode \
+        current_dir project_dir added_dirs wt_name wt_from repo_owner repo_name \
+        effort thinking fast_mode agent_name out_style remote_sid \
+        pr_num pr_state pr_kind pr_url used_pct ctx_tokens ctx_size ctx_new \
+        cost_usd dur_ms api_ms lines_add lines_del \
+        pc_observed pc_warm pc_ttl pc_hit pc_misses pc_rebuilds pc_miss_tok pc_miss_at \
+        pc_causes pc_cause pc_detail pc_expires pc_recache \
+        five_pct five_reset week_pct week_reset spend_pct spend_reset
 # NOTE: (x // "") would turn `false` into "" — jq's // treats false as absent,
 # so fast_mode / prompt_cache.warm would read as unset exactly when they matter.
 # Only null may collapse to "". v() takes x's first output and turns an error or
@@ -242,6 +256,7 @@ eval "$(printf '%s' "$input" | jq -r '
   "used_pct="      + v(.context_window.used_percentage),
   "ctx_tokens="    + v(.context_window.total_input_tokens),
   "ctx_size="      + v(.context_window.context_window_size),
+  "ctx_new="       + v(.context_window.current_usage | .input_tokens + .cache_creation_input_tokens),
   "cost_usd="      + v(.cost.total_cost_usd),
   "dur_ms="        + v(.cost.total_duration_ms),
   "api_ms="        + v(.cost.total_api_duration_ms),
@@ -404,7 +419,7 @@ fi
 
 # ══ LINE 2: telemetry ═════════════════════════════════════════════════════
 
-# Context window: bar, %, tokens, window size. used_percentage is rounded to a
+# Context window: bar, %, tokens, window size, growth. used_percentage is rounded to a
 # whole number, so the % comes from total_input_tokens (input + cache writes +
 # cache reads of the last request, the same sum) when the payload has it. No
 # 200k marker: Claude 4.6 and later price the whole 1M window at the standard rate.
@@ -432,6 +447,13 @@ if [ -n "$used_pct" ]; then
     ctx_ren="${ctx_ren}${DIM} / ${size_h}${RESET}"
   fi
   seg 2 0 "$ctx_vis" "$ctx_ren"
+  # Growth: what the last request added, the tokens it sent uncached or wrote to the
+  # cache. A tool result that bloats the context shows here first. After a cache miss
+  # or a compaction it is the whole context, which the cache segment explains.
+  if [ "${ctx_new:-0}" -gt 0 ] 2>/dev/null; then
+    new_h=$(humanize_tokens "$ctx_new")
+    seg 2 2 "+${new_h}" "${DIM}+${new_h}${RESET}" glue
+  fi
 fi
 
 # Session cost + burn rate (Claude Code's own per-model-priced figure)
@@ -609,6 +631,7 @@ loki_count() {   # <label> <selector and filters> <range in seconds> [label to s
 }
 # Turns the response into "l_<label>=<sum>" lines, "l_<label>_<group>=<sum>" for the
 # split sums, and "err_codes=429×2 529×1"; "error=" when the query failed.
+# shellcheck disable=SC2016  # the $r and \(…) are jq's, not the shell's
 LOKI_JQ='
   def group: if test("^sdk") then "headless" elif test("^repl_main_thread") then "main"
              elif test("^(agent:|hook_agent)") then "agents" else "aux" end;
@@ -720,6 +743,8 @@ if [ -z "$loki_err" ] && [ -n "$l_session" ] && [ -n "$cost_usd" ]; then
 fi
 
 money() { printf -v "$1" '%.2f' "$2" 2>/dev/null || printf -v "$1" '?'; }
+# The names money() sets below, declared because ShellCheck cannot follow printf -v "$1"
+declare m_prompt m_h1 m_w5h m_today m_w7d
 # The non-zero parts of a sum, as "(headless 8.51 · aux 0.80)": <name> <value> pairs
 split_parts() {
   parts_vis=""; parts_ren=""
