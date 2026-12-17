@@ -1,0 +1,2 @@
+# Claude Code per-user, per-project settings (a local statusLine override for testing lives here)
+.claude/settings.local.json

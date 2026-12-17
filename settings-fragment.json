@@ -1,0 +1,12 @@
+{
+  "statusLine": {
+    "type": "command",
+    "command": "bash /home/rick/.claude/statusline.sh",
+    "refreshInterval": 10,
+    "hideVimModeIndicator": true
+  },
+  "subagentStatusLine": {
+    "type": "command",
+    "command": "bash /home/rick/.claude/subagent-statusline.sh"
+  }
+}
