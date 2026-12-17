@@ -1,0 +1,149 @@
+"""statusline.sh and subagent-statusline.sh, run on payloads as Claude Code runs them.
+
+Known defects are strict xfails: when a fix lands, the test passes, strict turns that into a
+failure, and the marker has to come off with the fix.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import time
+
+import pytest
+
+from statusline import STATUSLINE, SUBAGENT_STATUSLINE, load, render, run, visible, width
+
+FIXTURES = ["live-2.1.351.json", "startup-2.1.351.json", "docs-example.json"]
+
+# What a fake Loki answers: labelled sums as statusline.sh's one query asks for them.
+SUMS = [
+    ({"w": "today", "query_source": "repl_main_thread"}, 10.5),
+    ({"w": "today", "query_source": "sdk"}, 2.25),
+    ({"w": "today", "query_source": "agent:custom"}, 1.5),
+    ({"w": "today", "query_source": "compact"}, 0.75),
+    ({"w": "h1"}, 3.0),
+    ({"w": "w5h"}, 6.0),
+    ({"w": "w7d"}, 40.0),
+    ({"w": "prompt", "query_source": "repl_main_thread"}, 0.9),
+    ({"w": "prompt", "query_source": "agent:web-fetch"}, 0.4),
+    ({"w": "prompt_n"}, 12),
+    ({"w": "err", "status_code": "429"}, 2),
+    ({"w": "err", "status_code": "529"}, 1),
+]
+
+
+def with_session(payload: dict, cost: float) -> list:
+    return SUMS + [({"w": "session"}, cost)]
+
+
+@pytest.mark.parametrize("fixture", FIXTURES)
+def test_each_payload_renders_three_clean_lines(fixture, runtime_dir, loki):
+    payload = load(fixture)
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
+    result = render(payload, columns=200, runtime_dir=runtime_dir, loki_url=loki.url)
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert len(result.stdout.splitlines()) == 3
+    assert not re.search(r"\b(null|NaN|inf)\b", visible(result.stdout))
+
+
+def test_documented_fields_reach_the_display(runtime_dir, loki):
+    """The docs' full example carries every documented field the script reads."""
+    text = visible(render(load("docs-example.json"), columns=400, runtime_dir=runtime_dir,
+                          loki_url=loki.url).stdout)
+    for expected in ["directory", "anthropics/claude-code", "my-session", " NORMAL ",
+                     "wt:my-feature ⇐ main", "PR #1234 pending", "Opus · effort:high · 🧠",
+                     "agent:security-reviewer", "v2.1.90", "15k / 200k", "+13k", "$0.012",
+                     "cache 91% 1h", "2 misses (tools 2) re-cached 310k", "(tools +2/−0)",
+                     "1 rebuild", "+156/-23", "⏱ 45s (api 5%)", "5h:24%(", "7d:41%(",
+                     "spend:63%("]:
+        assert expected in text, expected
+
+
+def test_line_3_sums_loki(runtime_dir, loki):
+    payload = load("live-2.1.351.json")
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
+    line3 = visible(render(payload, columns=400, runtime_dir=runtime_dir,
+                           loki_url=loki.url).stdout.splitlines()[2])
+    for expected in ["prompt $1.30 · 12 req (agents 0.40)", "🔥 $3.00/h", "5h $6.00",
+                     "today $15.00 (headless 2.25 · agents 1.50 · aux 0.75)", "7d $40.00",
+                     "⚠ 3 API errors/1h (429×2 529×1)"]:
+        assert expected in line3, (expected, line3)
+
+
+def test_line_3_marks_floors_when_loki_falls_behind(runtime_dir, loki):
+    payload = load("live-2.1.351.json")
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"] - 1.0)
+    # Behind since 30 s ago: past the 20 s grace that covers the exporter's batching.
+    marker = runtime_dir / f"claude-statusline-loki-{payload['session_id']}"
+    marker.write_text(f"{int(time.time()) - 30}\n")
+    line3 = visible(render(payload, columns=400, runtime_dir=runtime_dir,
+                           loki_url=loki.url).stdout.splitlines()[2])
+    assert "today ≥$15.00 ⚠ loki −$1.00" in line3
+    assert "5h ≥$6.00" in line3
+
+
+def test_unreachable_loki_says_so_and_spares_lines_1_and_2(runtime_dir):
+    result = render(load("live-2.1.351.json"), columns=200, runtime_dir=runtime_dir)
+    lines = result.stdout.splitlines()
+    assert result.returncode == 0
+    assert len(lines) == 3
+    assert visible(lines[2]) == "⚠ telemetry unreachable"
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "the width limit is COLUMNS - 2, but Claude Code cuts a line wider than COLUMNS - 4 "
+    "with '…' (measured on 2.1.351; the statusline docs say the same)"))
+@pytest.mark.parametrize("fixture", ["live-2.1.351.json", "docs-example.json"])
+def test_lines_fit_inside_claude_codes_margin(fixture, runtime_dir, loki):
+    payload = load(fixture)
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
+    cut = []
+    for columns in range(90, 201):
+        result = render(payload, columns=columns, runtime_dir=runtime_dir, loki_url=loki.url)
+        cut += [(columns, n, width(line)) for n, line in enumerate(result.stdout.splitlines(), 1)
+                if width(line) > columns - 4]
+    assert not cut, f"(COLUMNS, line, width) cut by Claude Code: {cut}"
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "since 2.1.336 used_percentage counts against the auto-compact window, as /context "
+    "does; the bar divides total_input_tokens by the full context window"))
+def test_context_percent_counts_against_the_auto_compact_window(runtime_dir, loki):
+    payload = load("live-2.1.351.json")  # 238,210 tokens: 34% of a 700k auto-compact window
+    text = visible(render(payload, columns=200, runtime_dir=runtime_dir,
+                          loki_url=loki.url).stdout)
+    match = re.search(r"ctx \S+ (\d+(?:\.\d)?)%", text)
+    assert match, text
+    assert round(float(match.group(1))) == payload["context_window"]["used_percentage"]
+
+
+def test_subagent_rows(runtime_dir):
+    now_ms = int(time.time() * 1000)
+    payload = {"session_id": "x", "columns": 140, "tasks": [
+        {"id": "a1", "name": "web-fetch", "agentType": "web-fetch", "status": "running",
+         "label": "Fetching the statusline docs", "startTime": now_ms - 65_000,
+         "model": "claude-opus-5-5", "effort": "max", "contextWindowSize": 1_000_000,
+         "tokenCount": 50_035, "tokenSamples": [40_000, 45_000, 50_035]},
+        {"id": "a2", "status": "completed", "tokenCount": 0},
+    ]}
+    result = run(SUBAGENT_STATUSLINE, json.dumps(payload), columns=140, runtime_dir=runtime_dir)
+    assert result.returncode == 0
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [row["id"] for row in rows] == ["a1", "a2"]
+    assert all(row["content"] for row in rows)  # an empty content would hide the row
+    first, second = (visible(row["content"]) for row in rows)
+    for expected in ["web-fetch", "Opus 5.5 max", "↓50k tok (ctx ≤5% of 1M)", "+1k/s",
+                     "1m05s", "│ Fetching the statusline docs"]:
+        assert expected in first, (expected, first)
+    assert second == "agent · completed"
+
+
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
+def test_shellcheck_reports_nothing():
+    result = subprocess.run(["shellcheck", str(STATUSLINE), str(SUBAGENT_STATUSLINE)],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout

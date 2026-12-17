@@ -58,6 +58,34 @@ session's prompt file. Point `XDG_RUNTIME_DIR` at a scratch directory when testi
 version of June 2026 onward. Each imported commit's author date is its backup's modification
 time.
 
-## Checks
+## Tests
 
-`shellcheck statusline.sh` reports nothing and should keep reporting nothing.
+```sh
+uv run pytest                                                  # all checks, ~20 s
+uv run python tests/statusline.py live-2.1.351.json --columns 120   # one render, with line widths
+```
+
+The tests feed the payloads in `tests/payloads/` to the scripts. Each run gets its own
+`XDG_RUNTIME_DIR` and a fake Loki, and ShellCheck runs as well; `shellcheck statusline.sh`
+reports nothing and should keep reporting nothing. Known defects are strict xfails, so each
+marker has to come off with its fix.
+
+| Payload | From |
+| --- | --- |
+| `live-2.1.351.json` | a live 2.1.351 session: prompt cache, rate limits, 1M window |
+| `startup-2.1.351.json` | a fresh 2.1.351 session before its first prompt: nulls and absences |
+| `docs-example.json` | the full example in the statusline docs: every documented field |
+
+## Capturing a payload
+
+To see what Claude Code sends, capture a render. From 2.1.351 the binary carries bytecode,
+so the payload builder can no longer be read from it. Create `.claude/settings.local.json`
+in this folder (it is gitignored):
+
+```json
+{"statusLine": {"type": "command", "refreshInterval": 10,
+  "command": "bash /home/rick/Projects/Claude_statusline/tools/capture.sh /tmp/payloads"}}
+```
+
+Claude Code applies it at once, to the sessions in this folder only. Each render saves its
+payload and still draws the installed status line. Delete the file when done.
