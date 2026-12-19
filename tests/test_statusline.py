@@ -15,26 +15,11 @@ import urllib.parse
 
 import pytest
 
-from statusline import STATUSLINE, SUBAGENT_STATUSLINE, load, render, run, visible, width
+from statusline import (STATUSLINE, SUBAGENT_STATUSLINE, SUMS, load, render, run, visible,
+                        width)
 
 FIXTURES = ["live-2.1.353.json", "live-2.1.351.json", "startup-2.1.351.json",
             "docs-example.json"]
-
-# What a fake Loki answers: labelled sums as statusline.sh's one query asks for them.
-SUMS = [
-    ({"w": "today", "query_source": "repl_main_thread"}, 10.5),
-    ({"w": "today", "query_source": "sdk"}, 2.25),
-    ({"w": "today", "query_source": "agent:custom"}, 1.5),
-    ({"w": "today", "query_source": "compact"}, 0.75),
-    ({"w": "h1"}, 3.0),
-    ({"w": "w5h"}, 6.0),
-    ({"w": "w7d"}, 40.0),
-    ({"w": "prompt", "query_source": "repl_main_thread"}, 0.9),
-    ({"w": "prompt", "query_source": "agent:web-fetch"}, 0.4),
-    ({"w": "prompt_n"}, 12),
-    ({"w": "err", "status_code": "429"}, 2),
-    ({"w": "err", "status_code": "529"}, 1),
-]
 
 
 def with_session(payload: dict, cost: float) -> list:
