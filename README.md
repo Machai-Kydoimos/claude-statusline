@@ -1,25 +1,28 @@
 # claude-statusline
 
-A dense, three-line status line for [Claude Code](https://code.claude.com/docs/en/statusline),
-plus custom rows for its agent panel. Bash and jq; line 3 reads Claude Code's own
+A dense, four-line status line for [Claude Code](https://code.claude.com/docs/en/statusline),
+plus custom rows for its agent panel. Bash and jq; line 4 reads Claude Code's own
 per-request cost from a local Loki.
 
 | File | Run by Claude Code as |
 | --- | --- |
-| `statusline.sh` | the `statusLine` command: reads the session JSON on stdin, prints three lines |
+| `statusline.sh` | the `statusLine` command: reads the session JSON on stdin, prints four lines |
 | `subagent-statusline.sh` | the `subagentStatusLine` command (deprecated, see below): one `{"id","content"}` JSON line per agent-panel row |
 | `settings-fragment.json` | the two settings keys as they stand in `~/.claude/settings.json` |
 
 ## What it shows
 
-1. **Identity:** project (+ added dirs) · repo · session name · vim mode · git branch, dirty,
-   ahead/behind · worktree · PR/MR · model · effort · fast mode · thinking · agent · remote ·
-   output style · version.
-2. **This session:** context bar and % of the auto-compact window (as `/context` counts it),
+1. **Where:** the working directory, which follows Claude's `cd` (+ added dirs; the project,
+   when it is outside it) · repo · git branch, dirty, ahead/behind · worktree · PR/MR.
+2. **Session:** name · ID · vim mode · model · effort · fast mode · thinking · agent · remote ·
+   output style · version. The ID (`id:2ae4fe77`, the start of the one that `claude --resume`,
+   the transcript's file name and Loki use) links to Grafana Explore, showing the session's
+   events from its start.
+3. **This session:** context bar and % of the auto-compact window (as `/context` counts it),
    tokens / window, share of the whole window, the last request's growth · session cost and
    burn rate · prompt cache (hit ratio, TTL, cold warning, misses by cause) · lines ± ·
    duration and API share.
-3. **Across sessions:** this prompt · last hour · the 5-hour limit · today, by source · the
+4. **Across sessions:** this prompt · last hour · the 5-hour limit · today, by source · the
    7-day limit · API errors in the last hour · the otel-lgtm update notice. Each limit shows
    its use, countdown, spend, allowance and run-out projection, as in
    `5h:31%(4h20m) $11.91 ≤16%/h out 1h29m`. Dollar figures come from Loki; the limits come
@@ -66,8 +69,9 @@ version. Claude Code picks up edits to the scripts at the next render, with no r
 
 - bash 5 (`$EPOCHSECONDS`, namerefs), jq (tested with 1.8.1), git, curl, awk, GNU coreutils
   (`stat -c`).
-- For line 3, the local otel-lgtm stack: Grafana on `127.0.0.1:3000`, which proxies Loki. Set
-  `STATUSLINE_LOKI_URL` to query a different endpoint. Without it, line 3 says
+- For line 4, the local otel-lgtm stack: Grafana on `127.0.0.1:3000`, which proxies Loki. Set
+  `STATUSLINE_LOKI_URL` to query a different endpoint; when it goes through a Grafana
+  datasource proxy, line 2's session ID links to that Grafana. Without Loki, line 4 says
   `telemetry unreachable` and the other lines are unaffected.
 
 ## State files
@@ -78,7 +82,7 @@ These are kept in `$XDG_RUNTIME_DIR`:
 | --- | --- |
 | `claude-statusline-w7d` | the 7-day sum, reused for 60 s across sessions |
 | `claude-statusline-prompt-<session>` | the live prompt id and when a render first saw it |
-| `claude-statusline-loki-<session>` | when Loki first fell behind line 2's cost |
+| `claude-statusline-loki-<session>` | when Loki first fell behind line 3's cost |
 
 Running the script by hand with an old payload writes that payload's `prompt_id` into the
 session's prompt file. Point `XDG_RUNTIME_DIR` at a scratch directory when testing.

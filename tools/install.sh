@@ -45,7 +45,7 @@ for p in tests/payloads/*.json; do
              STATUSLINE_LOKI_URL=http://127.0.0.1:1/unreachable bash statusline.sh); then
     echo "install.sh: statusline.sh failed on $p" >&2; exit 1
   fi
-  if [ "$(printf '%s\n' "$out" | wc -l)" -ne 3 ]; then
+  if [ "$(printf '%s\n' "$out" | wc -l)" -ne 4 ]; then
     printf 'install.sh: statusline.sh printed this for %s:\n%s\n' "$p" "$out" >&2; exit 1
   fi
 done

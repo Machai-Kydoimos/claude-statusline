@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import time
+import urllib.parse
 
 import pytest
 
@@ -41,13 +42,13 @@ def with_session(payload: dict, cost: float) -> list:
 
 
 @pytest.mark.parametrize("fixture", FIXTURES)
-def test_each_payload_renders_three_clean_lines(fixture, runtime_dir, loki):
+def test_each_payload_renders_four_clean_lines(fixture, runtime_dir, loki):
     payload = load(fixture)
     loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
     result = render(payload, columns=200, runtime_dir=runtime_dir, loki_url=loki.url)
     assert result.returncode == 0
     assert result.stderr == ""
-    assert len(result.stdout.splitlines()) == 3
+    assert len(result.stdout.splitlines()) == 4
     assert not re.search(r"\b(null|NaN|inf)\b", visible(result.stdout))
 
 
@@ -64,30 +65,30 @@ def test_documented_fields_reach_the_display(runtime_dir, loki):
         assert expected in text, expected
 
 
-def test_line_3_sums_loki(runtime_dir, loki):
+def test_line_4_sums_loki(runtime_dir, loki):
     payload = load("live-2.1.351.json")
     loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
-    line3 = visible(render(payload, columns=400, runtime_dir=runtime_dir,
-                           loki_url=loki.url).stdout.splitlines()[2])
+    line4 = visible(render(payload, columns=400, runtime_dir=runtime_dir,
+                           loki_url=loki.url).stdout.splitlines()[3])
     for expected in ["prompt $1.30 · 12 req (agents 0.40)", "🔥 $3.00/h",
                      "today $15.00 (headless 2.25 · agents 1.50 · aux 0.75)",
                      "⚠ 3 API errors/1h (429×2 529×1)"]:
-        assert expected in line3, (expected, line3)
+        assert expected in line4, (expected, line4)
     # Each limit window carries what was spent in it: used, countdown, spend, allowance
-    assert re.search(r"5h:24%\(\d+h\d\dm\) \$6\.00 ≤\d+%/h", line3), line3
-    assert re.search(r"7d:71%\(\dd\d\dh\) \$40\.00 ≤[\d.]+%/d", line3), line3
+    assert re.search(r"5h:24%\(\d+h\d\dm\) \$6\.00 ≤\d+%/h", line4), line4
+    assert re.search(r"7d:71%\(\dd\d\dh\) \$40\.00 ≤[\d.]+%/d", line4), line4
 
 
-def test_line_3_marks_floors_when_loki_falls_behind(runtime_dir, loki):
+def test_line_4_marks_floors_when_loki_falls_behind(runtime_dir, loki):
     payload = load("live-2.1.351.json")
     loki.results = with_session(payload, payload["cost"]["total_cost_usd"] - 1.0)
     # Behind since 30 s ago: past the 20 s grace that covers the exporter's batching.
     marker = runtime_dir / f"claude-statusline-loki-{payload['session_id']}"
     marker.write_text(f"{int(time.time()) - 30}\n")
-    line3 = visible(render(payload, columns=400, runtime_dir=runtime_dir,
-                           loki_url=loki.url).stdout.splitlines()[2])
-    assert "today ≥$15.00 ⚠ loki −$1.00" in line3
-    assert re.search(r"5h:24%\([^)]*\) ≥\$6\.00 ", line3), line3
+    line4 = visible(render(payload, columns=400, runtime_dir=runtime_dir,
+                           loki_url=loki.url).stdout.splitlines()[3])
+    assert "today ≥$15.00 ⚠ loki −$1.00" in line4
+    assert re.search(r"5h:24%\([^)]*\) ≥\$6\.00 ", line4), line4
 
 
 def test_unreachable_loki_says_so_and_keeps_the_limits(runtime_dir):
@@ -95,22 +96,22 @@ def test_unreachable_loki_says_so_and_keeps_the_limits(runtime_dir):
     result = render(load("live-2.1.351.json"), columns=200, runtime_dir=runtime_dir)
     lines = result.stdout.splitlines()
     assert result.returncode == 0
-    assert len(lines) == 3
-    line3 = visible(lines[2])
+    assert len(lines) == 4
+    line4 = visible(lines[3])
     assert re.fullmatch(r"⚠ telemetry unreachable │ 5h:24%\(\S+\) ≤\d+%/h out \S+ │ "
-                        r"7d:71%\(\S+\) ≤[\d.]+%/d out \S+", line3), line3
+                        r"7d:71%\(\S+\) ≤[\d.]+%/d out \S+", line4), line4
 
 
 @pytest.mark.parametrize("fixture", ["live-2.1.353.json", "live-2.1.351.json",
                                      "docs-example.json"])
-def test_rate_limits_sit_on_line_3_not_line_2(fixture, runtime_dir, loki):
-    """Line 2 is this session's; the limits are the account's, beside line 3's spend."""
+def test_rate_limits_sit_on_line_4_not_line_3(fixture, runtime_dir, loki):
+    """Line 3 is this session's; the limits are the account's, beside line 4's spend."""
     payload = load(fixture)
     loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
     lines = [visible(line) for line in render(payload, columns=400, runtime_dir=runtime_dir,
                                               loki_url=loki.url).stdout.splitlines()]
-    assert "5h:" not in lines[1] and "7d:" not in lines[1], lines[1]
-    assert "5h:" in lines[2] and "7d:" in lines[2], lines[2]
+    assert "5h:" not in lines[2] and "7d:" not in lines[2], lines[2]
+    assert "5h:" in lines[3] and "7d:" in lines[3], lines[3]
 
 
 @pytest.mark.parametrize("fixture", ["live-2.1.353.json", "live-2.1.351.json",
@@ -135,13 +136,13 @@ def test_only_essentials_ever_reach_claude_codes_cut(fixture, runtime_dir, loki)
 
 def test_a_narrow_terminal_still_exits_0_with_output(runtime_dir, loki):
     """Claude Code shows nothing unless the script exits 0. Essentials overflow rather than
-    drop, so even a very narrow terminal gets three lines."""
+    drop, so even a very narrow terminal gets four lines."""
     payload = load("live-2.1.353.json")
     loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
     for columns in (6, 12, 24, 40):
         result = render(payload, columns=columns, runtime_dir=runtime_dir, loki_url=loki.url)
         assert result.returncode == 0, (columns, result.stderr)
-        assert len(result.stdout.splitlines()) == 3, (columns, result.stdout)
+        assert len(result.stdout.splitlines()) == 4, (columns, result.stdout)
 
 
 @pytest.mark.parametrize("fixture, expected", [
@@ -172,11 +173,59 @@ def test_share_of_the_window_drops_first(runtime_dir, loki):
     """It repeats what 238k / 1M says, so it is the first segment to go."""
     payload = load("live-2.1.351.json")
     lines = render(payload, columns=200, runtime_dir=runtime_dir, loki_url=loki.url)
-    full = visible(lines.stdout.splitlines()[1])
+    full = visible(lines.stdout.splitlines()[2])
     assert "(24% of 1M)" in full
     narrower = visible(render(payload, columns=width(full) + 3, runtime_dir=runtime_dir,
-                              loki_url=loki.url).stdout.splitlines()[1])
+                              loki_url=loki.url).stdout.splitlines()[2])
     assert narrower == full.replace(" (24% of 1M)", ""), (full, narrower)
+
+
+def where(payload, runtime_dir, home="/nonexistent"):
+    """Line 1's first segment."""
+    return visible(render(payload, columns=400, runtime_dir=runtime_dir,
+                          env={"HOME": home}).stdout.splitlines()[0]).split(" │ ")[0]
+
+
+def test_line_1_shows_the_working_directory(runtime_dir):
+    """The path follows Claude's cd, with ~ for $HOME; outside the project, it names it."""
+    payload = load("live-2.1.353.json")      # project and cwd: /nonexistent/claude-statusline
+    assert where(payload, runtime_dir) == "~/claude-statusline"
+    assert where(payload, runtime_dir, home="/elsewhere") == "/nonexistent/claude-statusline"
+    payload["workspace"]["current_dir"] = "/nonexistent/claude-statusline/tests"
+    assert where(payload, runtime_dir) == "~/claude-statusline/tests"
+    payload["workspace"]["current_dir"] = "/nonexistent/other"
+    assert where(payload, runtime_dir) == "~/other (project claude-statusline)"
+    payload["workspace"]["current_dir"] = "/nonexistent"
+    assert where(payload, runtime_dir) == "~ (project claude-statusline)"
+
+
+GRAFANA_LOKI = "http://127.0.0.1:1/api/datasources/proxy/uid/loki/loki/api/v1/query"
+
+
+def test_session_id_links_to_its_events_in_grafana(runtime_dir):
+    payload = load("live-2.1.353.json")
+    out = render(payload, columns=200, runtime_dir=runtime_dir, loki_url=GRAFANA_LOKI).stdout
+    line2 = out.splitlines()[1]
+    assert visible(line2).startswith("Claude Code statusline development │ id:22222222 │ ")
+    url = re.search(r"\x1b\]8;;([^\x07]+)\x07[^\x1b]*\x1b\[2mid:", line2).group(1)
+    base, _, query = url.partition("?")
+    assert base == "http://127.0.0.1:1/explore"
+    params = urllib.parse.parse_qs(query)
+    pane = json.loads(params["panes"][0])["sl"]
+    assert pane["datasource"] == "loki"
+    assert pane["queries"][0]["expr"] == (
+        '{service_name="claude-code"} | session_id="22222222-3333-4444-8555-666666666666"')
+    # From the session's start: here a week back, as the transcript does not exist
+    assert abs(int(pane["range"]["from"]) / 1000 - (time.time() - 604800)) < 60
+
+
+def test_session_id_is_plain_without_grafana(runtime_dir):
+    """Loki reached directly, not through Grafana's proxy, gives no Grafana to link to."""
+    out = render(load("live-2.1.353.json"), columns=200, runtime_dir=runtime_dir,
+                 loki_url="http://127.0.0.1:1/loki/api/v1/query").stdout
+    line2 = out.splitlines()[1]
+    assert "id:22222222" in visible(line2)
+    assert "\x1b]8;;" not in line2
 
 
 def test_subagent_rows(runtime_dir):
