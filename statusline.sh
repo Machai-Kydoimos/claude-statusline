@@ -3,7 +3,8 @@
 # Receives JSON via stdin; outputs a 3-line status display:
 #   1: identity  — project (+ added dirs) · repo · session · vim · git · worktree (+ the
 #                  branch it came from) · PR/MR · model/effort/fast · version
-#   2: telemetry — context (bar, exact %, tokens, last request's growth) · cost + burn ·
+#   2: telemetry — context (bar and % of the auto-compact window, tokens / window, share
+#                  of the window, last request's growth) · cost + burn ·
 #                  prompt cache (state, then misses by cause, tokens re-cached, rebuilds) ·
 #                  lines ± · duration · rate limits (countdown, allowance, run-out projection)
 #   3: cost      — cross-session, from Loki, narrow to wide: this prompt (requests; agents,
@@ -12,12 +13,12 @@
 #                  notice. A self-check against line 2's cost marks the sums as floors
 #                  when Loki falls behind.
 #
-# Segments carry a tier (0 essential, 1 useful, 2 extra). If a line does not fit
-# the width Claude Code shows (see emit), the highest tier is dropped and the line
-# rebuilt, so overflow eats the least valuable segment rather than truncating
-# whatever happens to be last. A glued segment (seg's 5th argument) joins the one
-# before it with a space instead of a separator: a detail that drops on its own, so
-# its tier is never below its anchor's.
+# Segments carry a tier (0 essential, 1 useful, 2 extra, 3 redundant). If a line
+# does not fit the width Claude Code shows (see emit), the highest tier is dropped
+# and the line rebuilt, so overflow eats the least valuable segment rather than
+# truncating whatever happens to be last. A glued segment (seg's 5th argument)
+# joins the one before it with a space instead of a separator: a detail that drops
+# on its own, so its tier is never below its anchor's.
 #
 # Previous versions: statusline.sh.bak-2026-06-11 (single-line),
 #                    statusline.sh.bak-2026-09-05 (3-line, pre-prompt_cache),
@@ -424,23 +425,20 @@ fi
 
 # ══ LINE 2: telemetry ═════════════════════════════════════════════════════
 
-# Context window: bar, %, tokens, window size, growth. used_percentage is rounded to a
-# whole number, so the % comes from total_input_tokens (input + cache writes +
-# cache reads of the last request, the same sum) when the payload has it. No
-# 200k marker: Claude 4.6 and later price the whole 1M window at the standard rate.
+# Context window: bar and % of the auto-compact window, tokens / window, share of
+# the window, growth. Since 2.1.336 used_percentage counts total_input_tokens (input
+# + cache writes + cache reads of the last request) against the auto-compact window,
+# as /context does, so the bar turns red ~70k before a 700k window compacts. It is
+# a whole number; the token count beside it is exact. The share of the whole window
+# is a redundant tier-3 detail, the first to drop, and left out where the two agree
+# (a window that compacts at full size). No 200k marker: Claude 4.6 and later price
+# the whole 1M window at the standard rate.
 if [ -n "$used_pct" ]; then
-  ctx_pct="$used_pct"
-  if [ "${ctx_tokens:-0}" -gt 0 ] 2>/dev/null && [ "${ctx_size:-0}" -gt 0 ] 2>/dev/null; then
-    ctx_pct=$(awk -v t="$ctx_tokens" -v s="$ctx_size" 'BEGIN { printf "%.1f", t * 100 / s }')
-  fi
-  bar=$(progress_bar "$ctx_pct")
-  color=$(color_by_pct "$ctx_pct")
-  pct_str=$(printf "%.1f" "$ctx_pct" 2>/dev/null)
-  ctx_vis="ctx "; ctx_ren="${DIM}ctx${RESET} "
-  ctx_vis="${ctx_vis}$(printf '%*s' 10 '')"
-  ctx_ren="${ctx_ren}${bar}"
-  ctx_vis="${ctx_vis} ${pct_str}%"
-  ctx_ren="${ctx_ren} ${color}${pct_str}%${RESET}"
+  bar=$(progress_bar "$used_pct")
+  color=$(color_by_pct "$used_pct")
+  printf -v pct_str '%.0f' "$used_pct" 2>/dev/null || pct_str=$used_pct
+  ctx_vis="ctx $(printf '%*s' 10 '') ${pct_str}%"
+  ctx_ren="${DIM}ctx${RESET} ${bar} ${color}${pct_str}%${RESET}"
   if [ "${ctx_tokens:-0}" -gt 0 ] 2>/dev/null; then
     tok_h=$(humanize_tokens "$ctx_tokens")
     ctx_vis="${ctx_vis} ${tok_h}"
@@ -452,6 +450,11 @@ if [ -n "$used_pct" ]; then
     ctx_ren="${ctx_ren}${DIM} / ${size_h}${RESET}"
   fi
   seg 2 0 "$ctx_vis" "$ctx_ren"
+  if [ "${ctx_tokens:-0}" -gt 0 ] 2>/dev/null && [ "${ctx_size:-0}" -gt 0 ] 2>/dev/null; then
+    full_pct=$(( (ctx_tokens * 100 + ctx_size / 2) / ctx_size ))   # rounded, like used_percentage
+    [ "$full_pct" != "$pct_str" ] &&
+      seg 2 3 "(${full_pct}% of ${size_h})" "${DIM}(${full_pct}% of ${size_h})${RESET}" glue
+  fi
   # Growth: what the last request added, the tokens it sent uncached or wrote to the
   # cache. A tool result that bloats the context shows here first. After a cache miss
   # or a compaction it is the whole context, which the cache segment explains.
