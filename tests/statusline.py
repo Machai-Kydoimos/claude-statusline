@@ -62,7 +62,7 @@ def width(line: str) -> int:
 def run(script: Path, stdin: str, *, columns: int, runtime_dir: Path,
         loki_url: str = "http://127.0.0.1:1/unreachable",
         env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    """Run a status line script with an isolated runtime dir, cache dir and Loki."""
+    """Run a status line script with an isolated runtime, cache and state dir and Loki."""
     cache = runtime_dir / "cache"
     cache.mkdir(exist_ok=True)
     full_env = {
@@ -71,6 +71,7 @@ def run(script: Path, stdin: str, *, columns: int, runtime_dir: Path,
         "LINES": "40",
         "XDG_RUNTIME_DIR": str(runtime_dir),
         "XDG_CACHE_HOME": str(cache),
+        "XDG_STATE_HOME": str(runtime_dir / "state"),
         "STATUSLINE_LOKI_URL": loki_url,
         **(env or {}),
     }
