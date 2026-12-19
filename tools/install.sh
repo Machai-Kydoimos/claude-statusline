@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Install statusline.sh and subagent-statusline.sh from this repository into Claude
+# Code's config folder, keeping each file it replaces as <name>.bak-<date>.
+#
+# usage: tools/install.sh [-n] [-f]
+#   -n  show what would change (a diff per file) and change nothing
+#   -f  install even with uncommitted changes to the scripts
+#
+# Every session runs the installed statusline.sh every 10 s, and bash reads a script
+# while it runs it. So no file is rewritten in place: the new copy is written beside
+# the old one and renamed over it, and a render already running keeps the old file.
+set -euo pipefail
+
+usage() { sed -n '5,7s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+dry=0 force=0
+while getopts nf opt; do
+  case $opt in
+    n) dry=1 ;;
+    f) force=1 ;;
+    *) usage ;;
+  esac
+done
+[ "$OPTIND" -gt "$#" ] || usage
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+dest=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+files=(statusline.sh subagent-statusline.sh)
+cd "$repo"
+
+# Install what a commit holds, so the installed copies can always be traced back
+dirty=$(git status --porcelain -- "${files[@]}")
+if [ -n "$dirty" ] && [ "$force" -eq 0 ]; then
+  printf 'install.sh: uncommitted changes:\n%s\ncommit them first, or use -f\n' "$dirty" >&2
+  exit 1
+fi
+rev=$(git rev-parse --short HEAD)${dirty:+ + uncommitted changes}
+
+# A broken status line blanks every session at once, so check first: the syntax, then
+# one render of each payload fixture with scratch state and no Loki.
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+for f in "${files[@]}"; do bash -n "$f"; done
+for p in tests/payloads/*.json; do
+  if ! out=$(jq .payload "$p" | COLUMNS=120 XDG_RUNTIME_DIR="$scratch" \
+             STATUSLINE_LOKI_URL=http://127.0.0.1:1/unreachable bash statusline.sh); then
+    echo "install.sh: statusline.sh failed on $p" >&2; exit 1
+  fi
+  if [ "$(printf '%s\n' "$out" | wc -l)" -ne 4 ]; then
+    printf 'install.sh: statusline.sh printed this for %s:\n%s\n' "$p" "$out" >&2; exit 1
+  fi
+done
+if ! printf '%s' '{"columns":100,"tasks":[{"id":"a","name":"check","status":"running"}]}' |
+     bash subagent-statusline.sh | jq -e 'select(.id == "a") | .content != ""' > /dev/null; then
+  echo "install.sh: subagent-statusline.sh failed its check" >&2; exit 1
+fi
+
+stamp=$(date +%F)
+for f in "${files[@]}"; do
+  target=$dest/$f
+  if [ -f "$target" ] && cmp -s "$f" "$target"; then
+    echo "$f: already installed"; continue
+  fi
+  backup=""
+  if [ -f "$target" ]; then
+    backup=$target.bak-$stamp
+    [ -e "$backup" ] && backup=$target.bak-$stamp-$(date +%H%M%S)
+  fi
+  if [ "$dry" -eq 1 ]; then
+    echo "$f: would install $rev${backup:+, keeping the old one as ${backup##*/}}"
+    [ -f "$target" ] && { diff -u "$target" "$f" || true; }
+    continue
+  fi
+  [ -n "$backup" ] && cp -p "$target" "$backup"
+  tmp=$(mktemp "$dest/.$f.XXXXXX")
+  cp "$f" "$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$target"
+  echo "$f: installed $rev${backup:+, old one kept as ${backup##*/}}"
+done
+
+# The settings point Claude Code at the installed copies; say so if they no longer match
+if ! cmp -s <(jq -S '{statusLine, subagentStatusLine}' "$dest/settings.json" 2>/dev/null) \
+            <(jq -S . settings-fragment.json); then
+  echo "note: the statusLine settings in $dest/settings.json differ from settings-fragment.json" >&2
+fi

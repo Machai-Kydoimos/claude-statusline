@@ -1,23 +1,32 @@
 #!/usr/bin/env bash
 # Claude Code status line script
-# Receives JSON via stdin; outputs a 3-line status display:
-#   1: identity  — project (+ added dirs) · repo · session · vim · git · worktree (+ the
-#                  branch it came from) · PR/MR · model/effort/fast · version
-#   2: telemetry — context (bar, exact %, tokens, last request's growth) · cost + burn ·
-#                  prompt cache (state, then misses by cause, tokens re-cached, rebuilds) ·
-#                  lines ± · duration · rate limits (countdown, allowance, run-out projection)
-#   3: cost      — cross-session, from Loki, narrow to wide: this prompt (requests; agents,
-#                  aux) · last hour · this 5-hour window · today (headless, agents, aux) ·
-#                  this 7-day window · API errors in the last hour · otel-lgtm update
-#                  notice. A self-check against line 2's cost marks the sums as floors
-#                  when Loki falls behind.
+# Receives JSON via stdin; outputs a 4-line status display:
+#   1: where     — working directory (+ added dirs; the project, when outside it) · repo ·
+#                  git branch, dirty, ahead/behind · worktree (+ the branch it came
+#                  from) · PR/MR
+#   2: session   — name · ID (a link to its events in Grafana) · vim · model, effort,
+#                  fast, thinking · agent · remote · output style · version
+#   3: this session — context (bar and % of the auto-compact window, tokens / window,
+#                  share of the window, last request's growth) · cost + burn · prompt
+#                  cache (state, then misses by cause, tokens re-cached, rebuilds) ·
+#                  lines ± · duration
+#   4: across sessions, narrow to wide — this prompt (requests; agents, aux) · last
+#                  hour · the 5-hour limit (used, countdown, spend, allowance, run-out
+#                  projection) · today (headless, agents, aux) · the 7-day limit (the
+#                  same) · API errors in the last hour · otel-lgtm update notice. Dollar
+#                  figures come from Loki, and a self-check against line 3's cost marks
+#                  them as floors when Loki falls behind. The limits come from the
+#                  payload, so they stay when Loki is down.
 #
-# Segments carry a tier (0 essential, 1 useful, 2 extra). If a line does not fit
-# $COLUMNS, the highest tier is dropped and the line rebuilt, so overflow eats the
-# least valuable segment rather than truncating whatever happens to be last. A glued
-# segment (seg's 5th argument) joins the one before it with a space instead of a
-# separator: a detail that drops on its own, so its tier is never below its anchor's.
+# Segments carry a tier (0 essential, 1 useful, 2 extra, 3 redundant). If a line
+# does not fit the width Claude Code shows (see emit), the highest tier is dropped
+# and the line rebuilt, so overflow eats the least valuable segment rather than
+# truncating whatever happens to be last. A glued segment (seg's 5th argument)
+# joins the one before it with a space instead of a separator: a detail that drops
+# on its own, so its tier is never below its anchor's.
 #
+# Source and history: the claude-statusline repository. Its tools/install.sh copies
+# this file here and keeps the copy it replaces as statusline.sh.bak-<date>.
 # Previous versions: statusline.sh.bak-2026-06-11 (single-line),
 #                    statusline.sh.bak-2026-09-05 (3-line, pre-prompt_cache),
 #                    statusline.sh.bak-2026-09-23 (pre-update-notice),
@@ -145,6 +154,7 @@ humanize_tokens() {
 P1=(); W1=(); T1=(); G1=()
 P2=(); W2=(); T2=(); G2=()
 P3=(); W3=(); T3=(); G3=()
+P4=(); W4=(); T4=(); G4=()
 seg() {
   local ln="$1" tier="$2" vis="$3" ren="$4" glue=0
   [ -n "${5:-}" ] && glue=1
@@ -152,6 +162,7 @@ seg() {
     1) P1+=("$ren"); W1+=("${#vis}"); T1+=("$tier"); G1+=("$glue") ;;
     2) P2+=("$ren"); W2+=("${#vis}"); T2+=("$tier"); G2+=("$glue") ;;
     3) P3+=("$ren"); W3+=("${#vis}"); T3+=("$tier"); G3+=("$glue") ;;
+    4) P4+=("$ren"); W4+=("${#vis}"); T4+=("$tier"); G4+=("$glue") ;;
   esac
 }
 
@@ -162,7 +173,11 @@ seg() {
 emit() {
   local -n _P="$1" _W="$2" _T="$3" _G="$4"
   [ "${#_P[@]}" -eq 0 ] && return 0
-  local limit=$(( ${COLUMNS:-200} - 2 ))   # margin: emoji are 2 columns, ${#s} counts 1
+  # Claude Code indents each line 2 columns and cuts one wider than COLUMNS - 4 with
+  # "…" (measured on 2.1.351 and 2.1.353, as the statusline docs say). A statusLine
+  # "padding" of p in settings.json takes 2p more; this one sets none. Visible text
+  # already counts a 2-column emoji as 2 (see the ⚡, 🧠 and 🔥 segments).
+  local limit=$(( ${COLUMNS:-200} - 4 ))
   local -a keep=()
   local i k w n victim vt
   for i in "${!_P[@]}"; do keep+=("$i"); done
@@ -290,14 +305,57 @@ eval "$(printf '%s' "$input" | jq -r '
 ' 2>/dev/null)"
 now=$EPOCHSECONDS
 
-# ══ LINE 1: identity ══════════════════════════════════════════════════════
+# Session start: the transcript's birth time, or a week back if unknown. Line 2's link
+# and line 4's session sum reach back to it.
+born=$(stat -c %W "$transcript" 2>/dev/null)
+[[ $born =~ ^[1-9][0-9]*$ ]] || born=$(( now - 604800 ))
+span=$(( now - born + 60 ))
 
-# Project directory name
-project_basename=""
-[ -n "$project_dir" ] && project_basename=$(basename "$project_dir")
-[ -z "$project_basename" ] && [ -n "$current_dir" ] && project_basename=$(basename "$current_dir")
-[ -n "$project_basename" ] && \
-  seg 1 0 "$project_basename" "${BOLD}${FG_BRIGHT_WHITE}${project_basename}${RESET}"
+# Loki, which line 4 sums, by default through the local Grafana's datasource proxy.
+# Reached that way, it also gives line 2's session ID a link into Grafana itself.
+LOKI_URL=${STATUSLINE_LOKI_URL:-http://127.0.0.1:3000/api/datasources/proxy/uid/loki/loki/api/v1/query}
+grafana_url="" grafana_ds=""
+case $LOKI_URL in
+  */api/datasources/proxy/uid/*/*)
+    grafana_url=${LOKI_URL%%/api/datasources/proxy/uid/*}
+    grafana_ds=${LOKI_URL#*/api/datasources/proxy/uid/}; grafana_ds=${grafana_ds%%/*} ;;
+esac
+[[ $grafana_ds =~ ^[A-Za-z0-9_-]+$ ]] || grafana_url=""
+
+# ══ LINE 1: where ═════════════════════════════════════════════════════════
+
+# Working directory: where Claude's shell is now (it follows cd), with ~ for $HOME.
+# Inside the project the project's name is bold; outside it, the project follows in
+# parentheses. Git, below, reads the same directory.
+tilde_path() {   # <var> <path>: the path with ~ for $HOME
+  if [ -n "${HOME:-}" ] && [ "$HOME" != / ]; then
+    case $2 in
+      "$HOME")   printf -v "$1" '%s' '~'; return ;;
+      "$HOME"/*) printf -v "$1" '~%s' "${2#"$HOME"}"; return ;;
+    esac
+  fi
+  printf -v "$1" '%s' "$2"
+}
+declare where_t                  # set by tilde_path, which ShellCheck cannot follow
+project_basename=${project_dir##*/}
+[ -z "$project_basename" ] && project_basename=${current_dir##*/}
+where_dir=${current_dir:-$project_dir}
+if [ -n "$where_dir" ]; then
+  in_project=""
+  if [ -n "$project_dir" ] && { [ "$where_dir" = "$project_dir" ] || [[ $where_dir == "$project_dir"/* ]]; }; then
+    in_project=1
+    tilde_path where_t "$project_dir"; where_name=$project_basename; where_rest=${where_dir#"$project_dir"}
+  else
+    tilde_path where_t "$where_dir"; where_name=${where_dir##*/}; where_rest=""
+  fi
+  if [ "$where_t" = '~' ]; then where_head=""; where_name='~'
+  else where_head=${where_t%"$where_name"}; fi
+  seg 1 0 "${where_t}${where_rest}" \
+    "${DIM}${where_head}${RESET}${BOLD}${FG_BRIGHT_WHITE}${where_name}${RESET}${where_rest}"
+  if [ -z "$in_project" ] && [ -n "$project_dir" ]; then
+    seg 1 2 "(project ${project_basename})" "${DIM}(project ${project_basename})${RESET}" glue
+  fi
+fi
 
 # Directories added with /add-dir: Claude reads and edits there too
 if [ "${added_dirs:-0}" -gt 0 ] 2>/dev/null; then
@@ -309,21 +367,6 @@ fi
 if [ -n "$repo_name" ] && [ "$repo_name" != "$project_basename" ]; then
   repo_label="${repo_owner:+$repo_owner/}${repo_name}"
   seg 1 2 "$repo_label" "${DIM}${repo_label}${RESET}"
-fi
-
-# Session name (if set via --name or /rename)
-[ -n "$session_name" ] && \
-  seg 1 1 "$session_name" "${BOLD}${FG_CYAN}${session_name}${RESET}"
-
-# Vim mode (if active). settings.json sets hideVimModeIndicator so this is the
-# only place it is drawn.
-if [ -n "$vim_mode" ]; then
-  case "$vim_mode" in
-    INSERT) vim_color="${BG_GREEN}${ESC}[30m" ;;
-    NORMAL) vim_color="${BG_YELLOW}${ESC}[30m" ;;
-    *)      vim_color="${BG_RED}${ESC}[30m" ;;
-  esac
-  seg 1 0 " ${vim_mode} " "${vim_color} ${vim_mode} ${RESET}"
 fi
 
 # Git branch + dirty + ahead/behind — one `git status` instead of five commands
@@ -378,6 +421,35 @@ if [ -n "$pr_num" ]; then
   fi
 fi
 
+# ══ LINE 2: session ═══════════════════════════════════════════════════════
+
+# Session name (if set via --name or /rename)
+[ -n "$session_name" ] && \
+  seg 2 1 "$session_name" "${BOLD}${FG_CYAN}${session_name}${RESET}"
+
+# Session ID: the first 8 characters of the ID that claude --resume, the transcript's
+# file name and Loki's session_id label all use. With Loki behind Grafana's datasource
+# proxy it is a link to Grafana Explore, showing this session's events from its start.
+if [[ $session_id =~ ^[0-9a-f-]{8,}$ ]]; then
+  sid_ren="${DIM}id:${RESET}${FG_CYAN}${session_id:0:8}${RESET}"
+  if [ -n "$grafana_url" ]; then
+    explore="${grafana_url}/explore?schemaVersion=1&orgId=1&panes=%7B%22sl%22%3A%7B%22datasource%22%3A%22${grafana_ds}%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22claude-code%5C%22%7D%20%7C%20session_id%3D%5C%22${session_id}%5C%22%22%2C%22queryType%22%3A%22range%22%2C%22editorMode%22%3A%22code%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22${grafana_ds}%22%7D%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${born}000%22%2C%22to%22%3A%22now%22%7D%7D%7D"
+    sid_ren="${ESC}]8;;${explore}${BEL}${sid_ren}${ESC}]8;;${BEL}"
+  fi
+  seg 2 2 "id:${session_id:0:8}" "$sid_ren"
+fi
+
+# Vim mode (if active). settings.json sets hideVimModeIndicator so this is the
+# only place it is drawn.
+if [ -n "$vim_mode" ]; then
+  case "$vim_mode" in
+    INSERT) vim_color="${BG_GREEN}${ESC}[30m" ;;
+    NORMAL) vim_color="${BG_YELLOW}${ESC}[30m" ;;
+    *)      vim_color="${BG_RED}${ESC}[30m" ;;
+  esac
+  seg 2 0 " ${vim_mode} " "${vim_color} ${vim_mode} ${RESET}"
+fi
+
 # Model · effort · fast mode · thinking
 if [ -n "$model_name" ]; then
   model_vis="$model_name"
@@ -401,41 +473,38 @@ if [ -n "$model_name" ]; then
     model_vis="${model_vis} · 🧠 "
     model_ren="${model_ren} ${DOT} 🧠"
   fi
-  seg 1 0 "$model_vis" "$model_ren"
+  seg 2 0 "$model_vis" "$model_ren"
 fi
 
 # Agent name (when running with --agent)
-[ -n "$agent_name" ] && seg 1 0 "agent:${agent_name}" "${FG_CYAN}agent:${agent_name}${RESET}"
+[ -n "$agent_name" ] && seg 2 0 "agent:${agent_name}" "${FG_CYAN}agent:${agent_name}${RESET}"
 
 # Remote control active
-[ -n "$remote_sid" ] && seg 1 1 "remote" "${FG_MAGENTA}remote${RESET}"
+[ -n "$remote_sid" ] && seg 2 1 "remote" "${FG_MAGENTA}remote${RESET}"
 
 # Output style (only when non-default)
 [ -n "$out_style" ] && [ "$out_style" != "default" ] && \
-  seg 1 2 "style:${out_style}" "${DIM}style:${out_style}${RESET}"
+  seg 2 2 "style:${out_style}" "${DIM}style:${out_style}${RESET}"
 
 # Claude Code version
-[ -n "$cc_version" ] && seg 1 2 "v${cc_version}" "${DIM}v${cc_version}${RESET}"
+[ -n "$cc_version" ] && seg 2 1 "v${cc_version}" "${DIM}v${cc_version}${RESET}"
 
-# ══ LINE 2: telemetry ═════════════════════════════════════════════════════
+# ══ LINE 3: this session ══════════════════════════════════════════════════
 
-# Context window: bar, %, tokens, window size, growth. used_percentage is rounded to a
-# whole number, so the % comes from total_input_tokens (input + cache writes +
-# cache reads of the last request, the same sum) when the payload has it. No
-# 200k marker: Claude 4.6 and later price the whole 1M window at the standard rate.
+# Context window: bar and % of the auto-compact window, tokens / window, share of
+# the window, growth. Since 2.1.336 used_percentage counts total_input_tokens (input
+# + cache writes + cache reads of the last request) against the auto-compact window,
+# as /context does, so the bar turns red ~70k before a 700k window compacts. It is
+# a whole number; the token count beside it is exact. The share of the whole window
+# is a redundant tier-3 detail, the first to drop, and left out where the two agree
+# (a window that compacts at full size). No 200k marker: Claude 4.6 and later price
+# the whole 1M window at the standard rate.
 if [ -n "$used_pct" ]; then
-  ctx_pct="$used_pct"
-  if [ "${ctx_tokens:-0}" -gt 0 ] 2>/dev/null && [ "${ctx_size:-0}" -gt 0 ] 2>/dev/null; then
-    ctx_pct=$(awk -v t="$ctx_tokens" -v s="$ctx_size" 'BEGIN { printf "%.1f", t * 100 / s }')
-  fi
-  bar=$(progress_bar "$ctx_pct")
-  color=$(color_by_pct "$ctx_pct")
-  pct_str=$(printf "%.1f" "$ctx_pct" 2>/dev/null)
-  ctx_vis="ctx "; ctx_ren="${DIM}ctx${RESET} "
-  ctx_vis="${ctx_vis}$(printf '%*s' 10 '')"
-  ctx_ren="${ctx_ren}${bar}"
-  ctx_vis="${ctx_vis} ${pct_str}%"
-  ctx_ren="${ctx_ren} ${color}${pct_str}%${RESET}"
+  bar=$(progress_bar "$used_pct")
+  color=$(color_by_pct "$used_pct")
+  printf -v pct_str '%.0f' "$used_pct" 2>/dev/null || pct_str=$used_pct
+  ctx_vis="ctx $(printf '%*s' 10 '') ${pct_str}%"
+  ctx_ren="${DIM}ctx${RESET} ${bar} ${color}${pct_str}%${RESET}"
   if [ "${ctx_tokens:-0}" -gt 0 ] 2>/dev/null; then
     tok_h=$(humanize_tokens "$ctx_tokens")
     ctx_vis="${ctx_vis} ${tok_h}"
@@ -446,13 +515,18 @@ if [ -n "$used_pct" ]; then
     ctx_vis="${ctx_vis} / ${size_h}"
     ctx_ren="${ctx_ren}${DIM} / ${size_h}${RESET}"
   fi
-  seg 2 0 "$ctx_vis" "$ctx_ren"
+  seg 3 0 "$ctx_vis" "$ctx_ren"
+  if [ "${ctx_tokens:-0}" -gt 0 ] 2>/dev/null && [ "${ctx_size:-0}" -gt 0 ] 2>/dev/null; then
+    full_pct=$(( (ctx_tokens * 100 + ctx_size / 2) / ctx_size ))   # rounded, like used_percentage
+    [ "$full_pct" != "$pct_str" ] &&
+      seg 3 3 "(${full_pct}% of ${size_h})" "${DIM}(${full_pct}% of ${size_h})${RESET}" glue
+  fi
   # Growth: what the last request added, the tokens it sent uncached or wrote to the
   # cache. A tool result that bloats the context shows here first. After a cache miss
   # or a compaction it is the whole context, which the cache segment explains.
   if [ "${ctx_new:-0}" -gt 0 ] 2>/dev/null; then
     new_h=$(humanize_tokens "$ctx_new")
-    seg 2 2 "+${new_h}" "${DIM}+${new_h}${RESET}" glue
+    seg 3 2 "+${new_h}" "${DIM}+${new_h}${RESET}" glue
   fi
 fi
 
@@ -466,7 +540,7 @@ if [ -n "$cost_usd" ]; then
     cost_vis="${cost_vis} · ${burn}"
     cost_ren="${cost_ren} ${DOT} ${FG_YELLOW}${burn}${RESET}"
   fi
-  seg 2 1 "$cost_vis" "$cost_ren"
+  seg 3 1 "$cost_vis" "$cost_ren"
 fi
 
 # Prompt cache health: session hit ratio, TTL, and a loud warning when cold.
@@ -490,7 +564,7 @@ if [ "$pc_observed" = "true" ]; then
       rc_h=$(humanize_tokens "$pc_recache")
       pc_vis="${pc_vis} re-caches ${rc_h}"; pc_ren="${pc_ren} ${FG_YELLOW}re-caches ${rc_h}${RESET}"
     fi
-    seg 2 0 "$pc_vis" "$pc_ren"; pc_shown=1
+    seg 3 0 "$pc_vis" "$pc_ren"; pc_shown=1
   elif [ -n "$pc_hit" ]; then
     hit_pct=$(awk -v h="$pc_hit" 'BEGIN { printf "%.0f", h * 100 }')
     hcolor=$(color_by_pct_inv "$hit_pct")
@@ -511,7 +585,7 @@ if [ "$pc_observed" = "true" ]; then
     elif [ -n "$pc_ttl" ]; then
       pc_vis="${pc_vis} ${pc_ttl}"; pc_ren="${pc_ren} ${DIM}${pc_ttl}${RESET}"
     fi
-    seg 2 1 "$pc_vis" "$pc_ren"; pc_shown=1
+    seg 3 1 "$pc_vis" "$pc_ren"; pc_shown=1
   fi
 fi
 if [ -n "$pc_shown" ]; then
@@ -536,12 +610,12 @@ if [ -n "$pc_shown" ]; then
     hist_vis="${hist_vis:+${hist_vis} }· ${pc_rebuilds} ${word}"
     hist_ren="${hist_ren:+${hist_ren} }${DOT} ${DIM}${pc_rebuilds} ${word}${RESET}"
   fi
-  [ -n "$hist_vis" ] && seg 2 2 "$hist_vis" "$hist_ren" glue
+  [ -n "$hist_vis" ] && seg 3 2 "$hist_vis" "$hist_ren" glue
 fi
 
 # Lines added/removed this session
 if [ "${lines_add:-0}" != "0" ] || [ "${lines_del:-0}" != "0" ]; then
-  seg 2 2 "+${lines_add:-0}/-${lines_del:-0}" \
+  seg 3 2 "+${lines_add:-0}/-${lines_del:-0}" \
     "${FG_GREEN}+${lines_add:-0}${RESET}${DIM}/${RESET}${FG_RED}-${lines_del:-0}${RESET}"
 fi
 
@@ -553,62 +627,17 @@ if [ -n "$dur_ms" ] && [ "$dur_ms" != "0" ]; then
     api_pct=$(awk -v a="$api_ms" -v d="$dur_ms" 'BEGIN { printf "%.0f", a * 100 / d }')
     dur_vis="${dur_vis} (api ${api_pct}%)"; dur_ren="${dur_ren} ${DIM}(api ${api_pct}%)${RESET}"
   fi
-  seg 2 2 "$dur_vis" "$dur_ren"
+  seg 3 2 "$dur_vis" "$dur_ren"
 fi
 
-# Rate limits: 5-hour / 7-day windows (+ gateway spend limit) with countdowns.
-# Allowance "≤27%/h": the unused share of the window per hour (5h) or day (7d)
-# left, so the pace that reaches 100% exactly at the reset. Hidden from 100 up:
-# more than a whole window per hour or day leaves nothing to pace.
-# Pace: at the rate used so far in the window, when does it reach 100%? A red
-# "out 40m" appears only when that comes before the reset. Early in a window the
-# projection is noise, so it waits 15 min (5h) or 12 h (7d).
-# Each window is a segment glued to the one before; its allowance is a tier-2
-# detail between the window and its projection, so it drops first.
-rl_n=0
-add_limit() {
-  local label="$1" pct="$2" reset="$3" window="${4:-}" settle="${5:-}" unit="${6:-}"
-  local until_str="" out="" allow="" lead_vis="" lead_ren="" glue=""
-  [ -z "$pct" ] && return 0
-  local c; c=$(color_by_pct "$pct")
-  local p; p=$(printf "%.0f" "$pct" 2>/dev/null) || return 0
-  [ -n "$reset" ] && until_str=$(humanize_until "$reset")
-  [ -n "$until_str" ] && until_str="(${until_str})"
-  if [ -n "$window" ] && [ -n "$reset" ] && [ "$p" -lt 100 ] 2>/dev/null; then
-    local left=$(( reset - now )) elapsed t
-    if [ "$left" -gt 0 ]; then
-      allow=$(awk -v p="$pct" -v l="$left" -v u="$unit" 'BEGIN {
-        a = (100 - p) * u / l; if (a >= 100) exit
-        if (a >= 10) printf "%.0f", a; else printf "%.1f", a }')
-      elapsed=$(( window - left ))
-      if [ "$p" -gt 0 ] && [ "$elapsed" -ge "$settle" ]; then
-        t=$(( elapsed * (100 - p) / p ))
-        [ "$t" -lt "$left" ] && out="out $(humanize_until $(( now + t + 60 )))"
-      fi
-    fi
-  fi
-  if [ "$rl_n" -gt 0 ]; then lead_vis="· "; lead_ren="${DOT} "; glue=1; fi
-  seg 2 0 "${lead_vis}${label}:${p}%${until_str}" \
-    "${lead_ren}${DIM}${label}:${RESET}${c}${p}%${RESET}${DIM}${until_str}${RESET}" "$glue"
-  if [ -n "$allow" ]; then
-    local per="/h"; [ "$unit" = 86400 ] && per="/d"
-    seg 2 2 "≤${allow}%${per}" "${DIM}≤${allow}%${per}${RESET}" glue
-  fi
-  [ -n "$out" ] && seg 2 0 "$out" "${BOLD}${FG_RED}${out}${RESET}" glue
-  rl_n=$(( rl_n + 1 ))
-}
-add_limit "5h" "$five_pct"  "$five_reset" 18000  900   3600
-add_limit "7d" "$week_pct"  "$week_reset" 604800 43200 86400
-add_limit "spend" "$spend_pct" "$spend_reset"
-
-# ══ LINE 3: cross-session cost, from Loki ═════════════════════════════════
+# ══ LINE 4: across sessions — cost from Loki, rate limits ═════════════════
 # The api_request events Claude Code exports carry its own per-request cost, so
-# they add up to what line 2 shows for this session, and they include headless
+# they add up to what line 3 shows for this session, and they include headless
 # (claude -p) runs. One request returns labelled sums: this prompt (by query
 # source, plus its request count), the last hour, this 5-hour limit window, today
 # since local midnight (by query source), this 7-day limit window and this
 # session, plus the last hour's API errors by status code. The session sum is a
-# self-check: staying below line 2's cost for 20 s means events are not arriving
+# self-check: staying below line 3's cost for 20 s means events are not arriving
 # (collector down, or this session not exporting), so every sum is only a floor;
 # the grace period covers Claude Code's 5-second export batches. A failure never
 # shows as $0: unreachable, a query error, and falling behind each say so.
@@ -618,7 +647,6 @@ add_limit "spend" "$spend_pct" "$spend_reset"
 # agents, anything else (prompt suggestions, away and agent summaries, compaction,
 # titles) → aux. Subagent requests carry their parent's prompt_id, so a prompt's
 # sum includes its agents.
-LOKI_URL=${STATUSLINE_LOKI_URL:-http://127.0.0.1:3000/api/datasources/proxy/uid/loki/loki/api/v1/query}
 LOKI_REQ='{service_name="claude-code"} | event_name="api_request"'
 LOKI_ERR='{service_name="claude-code"} | event_name="api_error"'
 loki_sum() {     # <label> <extra filter> <range in seconds> [label to split by]
@@ -674,9 +702,6 @@ if [ -n "$week_reset" ] && [ "$week_reset" -gt "$now" ] 2>/dev/null; then
     q="$q or $(loki_sum w7d '' "$(window_range "$week_reset" 604800)")"
   fi
 fi
-born=$(stat -c %W "$transcript" 2>/dev/null)          # transcript birth = session start
-[[ $born =~ ^[1-9][0-9]*$ ]] || born=$(( now - 604800 ))
-span=$(( now - born + 60 ))
 if [[ $session_id =~ ^[0-9a-f-]+$ ]]; then
   l_session=0
   q="$q or $(loki_sum session " | session_id=\"$session_id\"" "$span")"
@@ -727,7 +752,7 @@ case $loki_rc in
 esac
 [ -n "$w7d_fresh" ] && [ -z "$loki_err" ] && printf '%s %s %s\n' "$week_reset" "$now" "$l_w7d" > "$w7d_file"
 
-# Self-check: this session's Loki sum against line 2's cost, in thousandths of $
+# Self-check: this session's Loki sum against line 3's cost, in thousandths of $
 if [ -z "$loki_err" ] && [ -n "$l_session" ] && [ -n "$cost_usd" ]; then
   behind_file="${XDG_RUNTIME_DIR:-/tmp}/claude-statusline-loki-${session_id}"
   printf -v cc_m '%.0f' "${cost_usd}e3" 2>/dev/null || cc_m=0
@@ -744,7 +769,7 @@ fi
 
 money() { printf -v "$1" '%.2f' "$2" 2>/dev/null || printf -v "$1" '?'; }
 # The names money() sets below, declared because ShellCheck cannot follow printf -v "$1"
-declare m_prompt m_h1 m_w5h m_today m_w7d
+declare m_prompt m_h1 m_today
 # The non-zero parts of a sum, as "(headless 8.51 · aux 0.80)": <name> <value> pairs
 split_parts() {
   parts_vis=""; parts_ren=""
@@ -759,44 +784,96 @@ split_parts() {
     parts_vis="(${parts_vis})"; parts_ren="${DIM}(${RESET}${parts_ren}${DIM})${RESET}"
   fi
 }
+# Rate limits: the 5-hour and 7-day windows (+ a gateway's spend limit), each with
+# what Loki counts as spent in it, e.g. "5h:22%(4h30m) $8.54 ≤17%/h out 1h44m". They
+# are the account's, not the session's, so they sit on this line; they come from the
+# payload, so they stay when Loki is down. The used share and the countdown to the
+# reset anchor the window (tier 0); the spend (tier 1) and the allowance (tier 2)
+# drop before the projection (tier 0).
+# Allowance "≤27%/h": the unused share of the window per hour (5h) or day (7d)
+# left, so the pace that reaches 100% exactly at the reset. Hidden from 100 up:
+# more than a whole window per hour or day leaves nothing to pace.
+# Pace: at the rate used so far in the window, when does it reach 100%? A red
+# "out 40m" appears only when that comes before the reset. Early in a window the
+# projection is noise, so it waits 15 min (5h) or 12 h (7d).
+add_limit() {   # <label> <pct> <reset> [<window> <settle> <unit>] [<spend vis> <spend ren>]
+  local label="$1" pct="$2" reset="$3" window="${4:-}" settle="${5:-}" unit="${6:-}"
+  local spend_vis="${7:-}" spend_ren="${8:-}" until_str="" out="" allow="" p=""
+  [ -n "$pct" ] && { printf -v p '%.0f' "$pct" 2>/dev/null || p=""; }
+  if [ -z "$p" ]; then                      # no limit figure: the spend on its own
+    [ -n "$spend_vis" ] && seg 4 1 "${label} ${spend_vis}" "${DIM}${label}${RESET} ${spend_ren}"
+    return 0
+  fi
+  local c; c=$(color_by_pct "$pct")
+  [ -n "$reset" ] && until_str=$(humanize_until "$reset")
+  [ -n "$until_str" ] && until_str="(${until_str})"
+  if [ -n "$window" ] && [ -n "$reset" ] && [ "$p" -lt 100 ] 2>/dev/null; then
+    local left=$(( reset - now )) elapsed t
+    if [ "$left" -gt 0 ]; then
+      allow=$(awk -v p="$pct" -v l="$left" -v u="$unit" 'BEGIN {
+        a = (100 - p) * u / l; if (a >= 100) exit
+        if (a >= 10) printf "%.0f", a; else printf "%.1f", a }')
+      elapsed=$(( window - left ))
+      if [ "$p" -gt 0 ] && [ "$elapsed" -ge "$settle" ]; then
+        t=$(( elapsed * (100 - p) / p ))
+        [ "$t" -lt "$left" ] && out="out $(humanize_until $(( now + t + 60 )))"
+      fi
+    fi
+  fi
+  seg 4 0 "${label}:${p}%${until_str}" \
+    "${DIM}${label}:${RESET}${c}${p}%${RESET}${DIM}${until_str}${RESET}"
+  [ -n "$spend_vis" ] && seg 4 1 "$spend_vis" "$spend_ren" glue
+  if [ -n "$allow" ]; then
+    local per="/h"; [ "$unit" = 86400 ] && per="/d"
+    seg 4 2 "≤${allow}%${per}" "${DIM}≤${allow}%${per}${RESET}" glue
+  fi
+  [ -n "$out" ] && seg 4 0 "$out" "${BOLD}${FG_RED}${out}${RESET}" glue
+}
+# A window's Loki sum as add_limit's <spend vis> <spend ren>, "≥" when Loki is behind
+window_spend() {
+  spend_vis=""; spend_ren=""
+  [ -n "$1" ] || return 0
+  local m; money m "$1"
+  spend_vis="${ge}\$${m}"; spend_ren="${FG_WHITE}${ge}\$${m}${RESET}"
+}
 if [ -n "$loki_err" ]; then
-  seg 3 0 "⚠ ${loki_err}" "${BOLD}${FG_RED}⚠ ${loki_err}${RESET}"
+  seg 4 0 "⚠ ${loki_err}" "${BOLD}${FG_RED}⚠ ${loki_err}${RESET}"
+  add_limit "5h" "$five_pct" "$five_reset" 18000 900 3600
+  add_limit "7d" "$week_pct" "$week_reset" 604800 43200 86400
+  add_limit "spend" "$spend_pct" "$spend_reset"
 else
   ge=""; [ -n "$behind" ] && ge="≥"          # Loki behind: every sum is a floor
   # This prompt: the main thread plus everything it set off
   if [ -n "$l_prompt" ]; then
     money m_prompt "$l_prompt"
     printf -v n_req '%.0f' "$l_prompt_n" 2>/dev/null || n_req=0
-    seg 3 1 "prompt ${ge}\$${m_prompt} · ${n_req} req" \
+    seg 4 1 "prompt ${ge}\$${m_prompt} · ${n_req} req" \
       "${DIM}prompt${RESET} ${FG_WHITE}${ge}\$${m_prompt}${RESET} ${DOT} ${DIM}${n_req} req${RESET}"
     split_parts agents "$l_prompt_agents" aux "$l_prompt_aux"
-    [ -n "$parts_vis" ] && seg 3 2 "$parts_vis" "$parts_ren" glue
+    [ -n "$parts_vis" ] && seg 4 2 "$parts_vis" "$parts_ren" glue
   fi
   money m_h1 "$l_h1"
-  [ "$m_h1" != "0.00" ] && seg 3 2 "🔥 ${ge}\$${m_h1}/h " "${FG_YELLOW}🔥 ${ge}\$${m_h1}/h${RESET}"
-  if [ -n "$l_w5h" ]; then
-    money m_w5h "$l_w5h"
-    seg 3 1 "5h ${ge}\$${m_w5h}" "${DIM}5h${RESET} ${FG_WHITE}${ge}\$${m_w5h}${RESET}"
-  fi
+  [ "$m_h1" != "0.00" ] && seg 4 2 "🔥 ${ge}\$${m_h1}/h " "${FG_YELLOW}🔥 ${ge}\$${m_h1}/h${RESET}"
+  window_spend "$l_w5h"
+  add_limit "5h" "$five_pct" "$five_reset" 18000 900 3600 "$spend_vis" "$spend_ren"
   money m_today "$l_today"
   if [ -n "$behind" ]; then
-    seg 3 0 "today ≥\$${m_today} ⚠ loki −\$${behind}" \
+    seg 4 0 "today ≥\$${m_today} ⚠ loki −\$${behind}" \
       "${DIM}today${RESET} ${FG_WHITE}≥\$${m_today}${RESET} ${FG_YELLOW}⚠ loki −\$${behind}${RESET}"
   else
-    seg 3 0 "today \$${m_today}" "${DIM}today${RESET} ${FG_WHITE}\$${m_today}${RESET}"
+    seg 4 0 "today \$${m_today}" "${DIM}today${RESET} ${FG_WHITE}\$${m_today}${RESET}"
   fi
   split_parts headless "$l_today_headless" agents "$l_today_agents" aux "$l_today_aux"
-  [ -n "$parts_vis" ] && seg 3 1 "$parts_vis" "$parts_ren" glue
-  if [ -n "$l_w7d" ]; then
-    money m_w7d "$l_w7d"
-    seg 3 1 "7d ${ge}\$${m_w7d}" "${DIM}7d${RESET} ${FG_WHITE}${ge}\$${m_w7d}${RESET}"
-  fi
+  [ -n "$parts_vis" ] && seg 4 1 "$parts_vis" "$parts_ren" glue
+  window_spend "$l_w7d"
+  add_limit "7d" "$week_pct" "$week_reset" 604800 43200 86400 "$spend_vis" "$spend_ren"
+  add_limit "spend" "$spend_pct" "$spend_reset"
   # API errors in the last hour, any session: 429 is the rate limit, 529 an overload
   printf -v n_err '%.0f' "$l_err" 2>/dev/null || n_err=0
   if [ "$n_err" -gt 0 ] 2>/dev/null; then
     word="errors"; [ "$n_err" -eq 1 ] && word="error"
     err_vis="⚠ ${n_err} API ${word}/1h${err_codes:+ (${err_codes})}"
-    seg 3 0 "$err_vis" "${BOLD}${FG_RED}${err_vis}${RESET}"
+    seg 4 0 "$err_vis" "${BOLD}${FG_RED}${err_vis}${RESET}"
   fi
 fi
 
@@ -812,12 +889,12 @@ if [ -f "$UPD_NOTICE" ]; then
   upd_text=${upd_text//[[:cntrl:]]/}         # no control characters to the terminal
   if [ "$upd_age" -gt 259200 ]; then
     upd_stale="update check stale ($(( upd_age / 86400 ))d)"
-    seg 3 1 "$upd_stale" "${FG_YELLOW}${upd_stale}${RESET}"
+    seg 4 1 "$upd_stale" "${FG_YELLOW}${upd_stale}${RESET}"
   elif [ -n "$upd_text" ]; then
     case "$upd_level" in
-      security) seg 3 0 "⚠ ${upd_text}" "${BOLD}${FG_RED}⚠ ${upd_text}${RESET}" ;;
-      pending)  seg 3 0 "$upd_text" "${FG_YELLOW}${upd_text}${RESET}" ;;
-      *)        seg 3 2 "$upd_text" "${DIM}${upd_text}${RESET}" ;;
+      security) seg 4 0 "⚠ ${upd_text}" "${BOLD}${FG_RED}⚠ ${upd_text}${RESET}" ;;
+      pending)  seg 4 0 "$upd_text" "${FG_YELLOW}${upd_text}${RESET}" ;;
+      *)        seg 4 2 "$upd_text" "${DIM}${upd_text}${RESET}" ;;
     esac
   fi
 fi
@@ -826,3 +903,7 @@ fi
 emit P1 W1 T1 G1
 emit P2 W2 T2 G2
 emit P3 W3 T3 G3
+emit P4 W4 T4 G4
+# Claude Code shows nothing unless the script exits 0, so no last command's failure
+# may become the status: emit, for one, returns 1 when a line's segments all drop.
+exit 0
