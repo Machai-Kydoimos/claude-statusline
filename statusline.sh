@@ -22,6 +22,8 @@
 # joins the one before it with a space instead of a separator: a detail that drops
 # on its own, so its tier is never below its anchor's.
 #
+# Source and history: the claude-statusline repository. Its tools/install.sh copies
+# this file here and keeps the copy it replaces as statusline.sh.bak-<date>.
 # Previous versions: statusline.sh.bak-2026-06-11 (single-line),
 #                    statusline.sh.bak-2026-09-05 (3-line, pre-prompt_cache),
 #                    statusline.sh.bak-2026-09-23 (pre-update-notice),

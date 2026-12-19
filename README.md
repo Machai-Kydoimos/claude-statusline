@@ -29,11 +29,28 @@ Each segment has a tier (0 essential, 1 useful, 2 extra, 3 redundant). Claude Co
 wider than `COLUMNS` − 4 with `…` (measured on 2.1.351 and 2.1.353), so a line that would be
 wider drops its least valuable segment first instead.
 
-## Installed copies
+## Installing
 
 Claude Code runs `~/.claude/statusline.sh` and `~/.claude/subagent-statusline.sh`, which
-`settings-fragment.json` points at. This repository is where they are developed. Copy a
-version there to install it.
+`settings-fragment.json` points at. This repository is where they are developed.
+
+```sh
+tools/install.sh -n   # what would change, as a diff per file
+tools/install.sh      # install
+```
+
+The script installs only committed versions (`-f` overrides that), and first checks the
+syntax and renders every payload fixture, since a broken status line blanks every session at
+once. It keeps each file it replaces as `<name>.bak-<date>` and renames the new copy into
+place rather than overwriting the old one, because bash reads a script while running it, and
+every session runs this one every 10 s. It also says if `~/.claude/settings.json` no longer
+matches `settings-fragment.json`.
+
+### Trying changes in this folder first
+
+`.claude/settings.json` points the sessions started in this folder at the working copies, via
+`$CLAUDE_PROJECT_DIR`, so a change shows here at once while other sessions keep the installed
+version. Claude Code picks up edits to the scripts at the next render, with no restart.
 
 ## Requirements
 
@@ -85,12 +102,13 @@ marker has to come off with its fix.
 
 To see what Claude Code sends, capture a render. From 2.1.351 the binary carries bytecode,
 so the payload builder can no longer be read from it. Create `.claude/settings.local.json`
-in this folder (it is gitignored):
+in this folder (it is gitignored, and overrides `.claude/settings.json`):
 
 ```json
 {"statusLine": {"type": "command", "refreshInterval": 10,
-  "command": "bash /home/rick/Projects/Claude_statusline/tools/capture.sh /tmp/payloads"}}
+  "command": "bash \"$CLAUDE_PROJECT_DIR/tools/capture.sh\" /tmp/payloads \"$CLAUDE_PROJECT_DIR/statusline.sh\""}}
 ```
 
 Claude Code applies it at once, to the sessions in this folder only. Each render saves its
-payload and still draws the installed status line. Delete the file when done.
+payload and still draws the working copy; leave out the last argument to draw the installed
+copy. Delete the file when done.
