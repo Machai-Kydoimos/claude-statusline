@@ -213,7 +213,7 @@ emit() {
 # missing here is flagged where it is used unguarded (SC2154); one nothing uses any
 # more is flagged here (SC2034).
 declare model_name session_id prompt_id transcript cc_version session_name vim_mode \
-        current_dir project_dir added_dirs wt_name wt_from repo_owner repo_name \
+        current_dir project_dir added_dirs wt_name wt_from repo_host repo_owner repo_name \
         effort thinking fast_mode agent_name out_style remote_sid \
         pr_num pr_state pr_kind pr_url used_pct ctx_tokens ctx_size ctx_new \
         cost_usd dur_ms api_ms lines_add lines_del \
@@ -257,6 +257,7 @@ eval "$(printf '%s' "$input" | jq -r '
   "wt_name="       + v(.worktree.name // .workspace.git_worktree),
   "wt_from="       + v(.worktree.original_branch),
   "repo_owner="    + v(.workspace.repo.owner),
+  "repo_host="     + v(.workspace.repo.host),
   "repo_name="     + v(.workspace.repo.name),
   "effort="        + v(.effort.level),
   "thinking="      + v(.thinking.enabled),
@@ -363,10 +364,19 @@ if [ "${added_dirs:-0}" -gt 0 ] 2>/dev/null; then
   seg 1 2 "$dirs_label" "${FG_CYAN}${dirs_label}${RESET}" glue
 fi
 
-# Repository identity — only when it says something the directory name does not
-if [ -n "$repo_name" ] && [ "$repo_name" != "$project_basename" ]; then
-  repo_label="${repo_owner:+$repo_owner/}${repo_name}"
-  seg 1 2 "$repo_label" "${DIM}${repo_label}${RESET}"
+# Repository: owner/name as Claude Code reads it from the remote, with the host in
+# front when it is not GitHub, so a GitLab project shows as host/group/name. Shown
+# even when the name repeats the directory's, since the owner and host are news. A
+# host that is a domain (not an ssh alias) also gives a link to the web page.
+if [ -n "$repo_name" ]; then
+  repo_path="${repo_owner:+$repo_owner/}${repo_name}"
+  repo_label=$repo_path
+  [ -n "$repo_host" ] && [ "$repo_host" != github.com ] && repo_label="${repo_host}/${repo_path}"
+  repo_ren="${DIM}${repo_label}${RESET}"
+  if [[ $repo_host =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ && $repo_path =~ ^[A-Za-z0-9._/-]+$ ]]; then
+    repo_ren="${ESC}]8;;https://${repo_host}/${repo_path}${BEL}${repo_ren}${ESC}]8;;${BEL}"
+  fi
+  seg 1 2 "$repo_label" "$repo_ren"
 fi
 
 # Git branch + dirty + ahead/behind — one `git status` instead of five commands
