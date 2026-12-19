@@ -110,6 +110,11 @@ version. Known defects are strict xfails, so each marker has to come off with it
 CI (`.github/workflows/ci.yml`) runs the same `uv run pytest` on every push to `main` and
 every pull request, on the runner's own bash, jq and awk.
 
+Dependabot (`.github/dependabot.yml`) proposes updates to the pinned actions and to `uv.lock`
+every Monday morning, one PR per update, each tested by CI. Dependabot alerts and security
+updates are switched on for the repository, so a published vulnerability is reported, and
+fixed by PR, without waiting for Monday.
+
 | Payload | From |
 | --- | --- |
 | `live-2.1.353.json` | a live 2.1.353 session after a restart: under 200k tokens, `workspace.repo` present |
