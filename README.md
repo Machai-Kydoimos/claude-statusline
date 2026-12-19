@@ -82,14 +82,17 @@ time.
 ## Tests
 
 ```sh
-uv run pytest                                                  # all checks, ~20 s
-uv run python tests/statusline.py live-2.1.351.json --columns 120   # one render, with line widths
+uv run pytest                                                  # all checks, ~25 s
+uv run python tests/statusline.py live-2.1.353.json --columns 120   # one render, with line widths
 ```
 
 The tests feed the payloads in `tests/payloads/` to the scripts. Each run gets its own
-`XDG_RUNTIME_DIR` and a fake Loki, and ShellCheck runs as well; `shellcheck statusline.sh`
-reports nothing and should keep reporting nothing. Known defects are strict xfails, so each
-marker has to come off with its fix.
+`XDG_RUNTIME_DIR` and a fake Loki. ShellCheck checks every script and should keep reporting
+nothing; it comes from the dev group's `shellcheck-py`, so local runs and CI use the same
+version. Known defects are strict xfails, so each marker has to come off with its fix.
+
+CI (`.github/workflows/ci.yml`) runs the same `uv run pytest` on every push to `main` and
+every pull request, on the runner's own bash, jq and awk.
 
 | Payload | From |
 | --- | --- |

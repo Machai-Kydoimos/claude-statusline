@@ -200,8 +200,10 @@ def test_subagent_rows(runtime_dir):
     assert second == "agent · completed"
 
 
-@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
 def test_shellcheck_reports_nothing():
-    result = subprocess.run(["shellcheck", str(STATUSLINE), str(SUBAGENT_STATUSLINE)],
-                            capture_output=True, text=True)
+    """ShellCheck comes from the dev group (shellcheck-py), so a missing one fails rather
+    than skips: CI must not pass by not looking."""
+    scripts = [STATUSLINE, SUBAGENT_STATUSLINE, *sorted(STATUSLINE.parent.glob("tools/*.sh"))]
+    assert shutil.which("shellcheck"), "shellcheck missing: run the tests with uv run"
+    result = subprocess.run(["shellcheck", *map(str, scripts)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout
