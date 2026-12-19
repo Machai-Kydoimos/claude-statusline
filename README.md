@@ -15,15 +15,19 @@ per-request cost from a local Loki.
 1. **Identity:** project (+ added dirs) · repo · session name · vim mode · git branch, dirty,
    ahead/behind · worktree · PR/MR · model · effort · fast mode · thinking · agent · remote ·
    output style · version.
-2. **Telemetry:** context bar, exact % and tokens, the last request's growth · session cost and
-   burn rate · prompt cache (hit ratio, TTL, cold warning, misses by cause) · lines ± · duration
-   and API share · 5-hour, 7-day and spend limits with countdown, allowance and run-out
-   projection.
-3. **Cost across sessions**, from Loki: this prompt · last hour · this 5-hour window · today, by
-   source · this 7-day window · API errors in the last hour · the otel-lgtm update notice.
+2. **This session:** context bar and % of the auto-compact window (as `/context` counts it),
+   tokens / window, share of the whole window, the last request's growth · session cost and
+   burn rate · prompt cache (hit ratio, TTL, cold warning, misses by cause) · lines ± ·
+   duration and API share.
+3. **Across sessions:** this prompt · last hour · the 5-hour limit · today, by source · the
+   7-day limit · API errors in the last hour · the otel-lgtm update notice. Each limit shows
+   its use, countdown, spend, allowance and run-out projection, as in
+   `5h:31%(4h20m) $11.91 ≤16%/h out 1h29m`. Dollar figures come from Loki; the limits come
+   from the payload, so they stay when Loki is down.
 
-Each segment has a tier (0 essential, 1 useful, 2 extra). A line wider than `$COLUMNS` drops
-its least valuable segment first, instead of being cut at the right edge.
+Each segment has a tier (0 essential, 1 useful, 2 extra, 3 redundant). Claude Code cuts a line
+wider than `COLUMNS` − 4 with `…` (measured on 2.1.351 and 2.1.353), so a line that would be
+wider drops its least valuable segment first instead.
 
 ## Installed copies
 
@@ -72,6 +76,7 @@ marker has to come off with its fix.
 
 | Payload | From |
 | --- | --- |
+| `live-2.1.353.json` | a live 2.1.353 session after a restart: under 200k tokens, `workspace.repo` present |
 | `live-2.1.351.json` | a live 2.1.351 session: prompt cache, rate limits, 1M window |
 | `startup-2.1.351.json` | a fresh 2.1.351 session before its first prompt: nulls and absences |
 | `docs-example.json` | the full example in the statusline docs: every documented field |

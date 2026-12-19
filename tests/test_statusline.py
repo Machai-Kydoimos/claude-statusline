@@ -69,10 +69,13 @@ def test_line_3_sums_loki(runtime_dir, loki):
     loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
     line3 = visible(render(payload, columns=400, runtime_dir=runtime_dir,
                            loki_url=loki.url).stdout.splitlines()[2])
-    for expected in ["prompt $1.30 · 12 req (agents 0.40)", "🔥 $3.00/h", "5h $6.00",
-                     "today $15.00 (headless 2.25 · agents 1.50 · aux 0.75)", "7d $40.00",
+    for expected in ["prompt $1.30 · 12 req (agents 0.40)", "🔥 $3.00/h",
+                     "today $15.00 (headless 2.25 · agents 1.50 · aux 0.75)",
                      "⚠ 3 API errors/1h (429×2 529×1)"]:
         assert expected in line3, (expected, line3)
+    # Each limit window carries what was spent in it: used, countdown, spend, allowance
+    assert re.search(r"5h:24%\(\d+h\d\dm\) \$6\.00 ≤\d+%/h", line3), line3
+    assert re.search(r"7d:71%\(\dd\d\dh\) \$40\.00 ≤[\d.]+%/d", line3), line3
 
 
 def test_line_3_marks_floors_when_loki_falls_behind(runtime_dir, loki):
@@ -84,15 +87,30 @@ def test_line_3_marks_floors_when_loki_falls_behind(runtime_dir, loki):
     line3 = visible(render(payload, columns=400, runtime_dir=runtime_dir,
                            loki_url=loki.url).stdout.splitlines()[2])
     assert "today ≥$15.00 ⚠ loki −$1.00" in line3
-    assert "5h ≥$6.00" in line3
+    assert re.search(r"5h:24%\([^)]*\) ≥\$6\.00 ", line3), line3
 
 
-def test_unreachable_loki_says_so_and_spares_lines_1_and_2(runtime_dir):
+def test_unreachable_loki_says_so_and_keeps_the_limits(runtime_dir):
+    """The rate limits come from the payload, not Loki, so they stay; no dollar figure does."""
     result = render(load("live-2.1.351.json"), columns=200, runtime_dir=runtime_dir)
     lines = result.stdout.splitlines()
     assert result.returncode == 0
     assert len(lines) == 3
-    assert visible(lines[2]) == "⚠ telemetry unreachable"
+    line3 = visible(lines[2])
+    assert re.fullmatch(r"⚠ telemetry unreachable │ 5h:24%\(\S+\) ≤\d+%/h out \S+ │ "
+                        r"7d:71%\(\S+\) ≤[\d.]+%/d out \S+", line3), line3
+
+
+@pytest.mark.parametrize("fixture", ["live-2.1.353.json", "live-2.1.351.json",
+                                     "docs-example.json"])
+def test_rate_limits_sit_on_line_3_not_line_2(fixture, runtime_dir, loki):
+    """Line 2 is this session's; the limits are the account's, beside line 3's spend."""
+    payload = load(fixture)
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
+    lines = [visible(line) for line in render(payload, columns=400, runtime_dir=runtime_dir,
+                                              loki_url=loki.url).stdout.splitlines()]
+    assert "5h:" not in lines[1] and "7d:" not in lines[1], lines[1]
+    assert "5h:" in lines[2] and "7d:" in lines[2], lines[2]
 
 
 @pytest.mark.parametrize("fixture", ["live-2.1.353.json", "live-2.1.351.json",

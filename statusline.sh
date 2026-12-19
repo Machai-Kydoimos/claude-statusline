@@ -3,15 +3,17 @@
 # Receives JSON via stdin; outputs a 3-line status display:
 #   1: identity  — project (+ added dirs) · repo · session · vim · git · worktree (+ the
 #                  branch it came from) · PR/MR · model/effort/fast · version
-#   2: telemetry — context (bar and % of the auto-compact window, tokens / window, share
-#                  of the window, last request's growth) · cost + burn ·
-#                  prompt cache (state, then misses by cause, tokens re-cached, rebuilds) ·
-#                  lines ± · duration · rate limits (countdown, allowance, run-out projection)
-#   3: cost      — cross-session, from Loki, narrow to wide: this prompt (requests; agents,
-#                  aux) · last hour · this 5-hour window · today (headless, agents, aux) ·
-#                  this 7-day window · API errors in the last hour · otel-lgtm update
-#                  notice. A self-check against line 2's cost marks the sums as floors
-#                  when Loki falls behind.
+#   2: session   — context (bar and % of the auto-compact window, tokens / window, share
+#                  of the window, last request's growth) · cost + burn · prompt cache
+#                  (state, then misses by cause, tokens re-cached, rebuilds) · lines ± ·
+#                  duration
+#   3: across sessions, narrow to wide — this prompt (requests; agents, aux) · last hour ·
+#                  the 5-hour limit (used, countdown, spend, allowance, run-out
+#                  projection) · today (headless, agents, aux) · the 7-day limit (the
+#                  same) · API errors in the last hour · otel-lgtm update notice. Dollar
+#                  figures come from Loki, and a self-check against line 2's cost marks
+#                  them as floors when Loki falls behind. The limits come from the
+#                  payload, so they stay when Loki is down.
 #
 # Segments carry a tier (0 essential, 1 useful, 2 extra, 3 redundant). If a line
 # does not fit the width Claude Code shows (see emit), the highest tier is dropped
@@ -423,7 +425,7 @@ fi
 # Claude Code version
 [ -n "$cc_version" ] && seg 1 2 "v${cc_version}" "${DIM}v${cc_version}${RESET}"
 
-# ══ LINE 2: telemetry ═════════════════════════════════════════════════════
+# ══ LINE 2: this session ══════════════════════════════════════════════════
 
 # Context window: bar and % of the auto-compact window, tokens / window, share of
 # the window, growth. Since 2.1.336 used_percentage counts total_input_tokens (input
@@ -564,52 +566,7 @@ if [ -n "$dur_ms" ] && [ "$dur_ms" != "0" ]; then
   seg 2 2 "$dur_vis" "$dur_ren"
 fi
 
-# Rate limits: 5-hour / 7-day windows (+ gateway spend limit) with countdowns.
-# Allowance "≤27%/h": the unused share of the window per hour (5h) or day (7d)
-# left, so the pace that reaches 100% exactly at the reset. Hidden from 100 up:
-# more than a whole window per hour or day leaves nothing to pace.
-# Pace: at the rate used so far in the window, when does it reach 100%? A red
-# "out 40m" appears only when that comes before the reset. Early in a window the
-# projection is noise, so it waits 15 min (5h) or 12 h (7d).
-# Each window is a segment glued to the one before; its allowance is a tier-2
-# detail between the window and its projection, so it drops first.
-rl_n=0
-add_limit() {
-  local label="$1" pct="$2" reset="$3" window="${4:-}" settle="${5:-}" unit="${6:-}"
-  local until_str="" out="" allow="" lead_vis="" lead_ren="" glue=""
-  [ -z "$pct" ] && return 0
-  local c; c=$(color_by_pct "$pct")
-  local p; p=$(printf "%.0f" "$pct" 2>/dev/null) || return 0
-  [ -n "$reset" ] && until_str=$(humanize_until "$reset")
-  [ -n "$until_str" ] && until_str="(${until_str})"
-  if [ -n "$window" ] && [ -n "$reset" ] && [ "$p" -lt 100 ] 2>/dev/null; then
-    local left=$(( reset - now )) elapsed t
-    if [ "$left" -gt 0 ]; then
-      allow=$(awk -v p="$pct" -v l="$left" -v u="$unit" 'BEGIN {
-        a = (100 - p) * u / l; if (a >= 100) exit
-        if (a >= 10) printf "%.0f", a; else printf "%.1f", a }')
-      elapsed=$(( window - left ))
-      if [ "$p" -gt 0 ] && [ "$elapsed" -ge "$settle" ]; then
-        t=$(( elapsed * (100 - p) / p ))
-        [ "$t" -lt "$left" ] && out="out $(humanize_until $(( now + t + 60 )))"
-      fi
-    fi
-  fi
-  if [ "$rl_n" -gt 0 ]; then lead_vis="· "; lead_ren="${DOT} "; glue=1; fi
-  seg 2 0 "${lead_vis}${label}:${p}%${until_str}" \
-    "${lead_ren}${DIM}${label}:${RESET}${c}${p}%${RESET}${DIM}${until_str}${RESET}" "$glue"
-  if [ -n "$allow" ]; then
-    local per="/h"; [ "$unit" = 86400 ] && per="/d"
-    seg 2 2 "≤${allow}%${per}" "${DIM}≤${allow}%${per}${RESET}" glue
-  fi
-  [ -n "$out" ] && seg 2 0 "$out" "${BOLD}${FG_RED}${out}${RESET}" glue
-  rl_n=$(( rl_n + 1 ))
-}
-add_limit "5h" "$five_pct"  "$five_reset" 18000  900   3600
-add_limit "7d" "$week_pct"  "$week_reset" 604800 43200 86400
-add_limit "spend" "$spend_pct" "$spend_reset"
-
-# ══ LINE 3: cross-session cost, from Loki ═════════════════════════════════
+# ══ LINE 3: across sessions — cost from Loki, rate limits ═════════════════
 # The api_request events Claude Code exports carry its own per-request cost, so
 # they add up to what line 2 shows for this session, and they include headless
 # (claude -p) runs. One request returns labelled sums: this prompt (by query
@@ -752,7 +709,7 @@ fi
 
 money() { printf -v "$1" '%.2f' "$2" 2>/dev/null || printf -v "$1" '?'; }
 # The names money() sets below, declared because ShellCheck cannot follow printf -v "$1"
-declare m_prompt m_h1 m_w5h m_today m_w7d
+declare m_prompt m_h1 m_today
 # The non-zero parts of a sum, as "(headless 8.51 · aux 0.80)": <name> <value> pairs
 split_parts() {
   parts_vis=""; parts_ren=""
@@ -767,8 +724,63 @@ split_parts() {
     parts_vis="(${parts_vis})"; parts_ren="${DIM}(${RESET}${parts_ren}${DIM})${RESET}"
   fi
 }
+# Rate limits: the 5-hour and 7-day windows (+ a gateway's spend limit), each with
+# what Loki counts as spent in it, e.g. "5h:22%(4h30m) $8.54 ≤17%/h out 1h44m". They
+# are the account's, not the session's, so they sit on this line; they come from the
+# payload, so they stay when Loki is down. The used share and the countdown to the
+# reset anchor the window (tier 0); the spend (tier 1) and the allowance (tier 2)
+# drop before the projection (tier 0).
+# Allowance "≤27%/h": the unused share of the window per hour (5h) or day (7d)
+# left, so the pace that reaches 100% exactly at the reset. Hidden from 100 up:
+# more than a whole window per hour or day leaves nothing to pace.
+# Pace: at the rate used so far in the window, when does it reach 100%? A red
+# "out 40m" appears only when that comes before the reset. Early in a window the
+# projection is noise, so it waits 15 min (5h) or 12 h (7d).
+add_limit() {   # <label> <pct> <reset> [<window> <settle> <unit>] [<spend vis> <spend ren>]
+  local label="$1" pct="$2" reset="$3" window="${4:-}" settle="${5:-}" unit="${6:-}"
+  local spend_vis="${7:-}" spend_ren="${8:-}" until_str="" out="" allow="" p=""
+  [ -n "$pct" ] && { printf -v p '%.0f' "$pct" 2>/dev/null || p=""; }
+  if [ -z "$p" ]; then                      # no limit figure: the spend on its own
+    [ -n "$spend_vis" ] && seg 3 1 "${label} ${spend_vis}" "${DIM}${label}${RESET} ${spend_ren}"
+    return 0
+  fi
+  local c; c=$(color_by_pct "$pct")
+  [ -n "$reset" ] && until_str=$(humanize_until "$reset")
+  [ -n "$until_str" ] && until_str="(${until_str})"
+  if [ -n "$window" ] && [ -n "$reset" ] && [ "$p" -lt 100 ] 2>/dev/null; then
+    local left=$(( reset - now )) elapsed t
+    if [ "$left" -gt 0 ]; then
+      allow=$(awk -v p="$pct" -v l="$left" -v u="$unit" 'BEGIN {
+        a = (100 - p) * u / l; if (a >= 100) exit
+        if (a >= 10) printf "%.0f", a; else printf "%.1f", a }')
+      elapsed=$(( window - left ))
+      if [ "$p" -gt 0 ] && [ "$elapsed" -ge "$settle" ]; then
+        t=$(( elapsed * (100 - p) / p ))
+        [ "$t" -lt "$left" ] && out="out $(humanize_until $(( now + t + 60 )))"
+      fi
+    fi
+  fi
+  seg 3 0 "${label}:${p}%${until_str}" \
+    "${DIM}${label}:${RESET}${c}${p}%${RESET}${DIM}${until_str}${RESET}"
+  [ -n "$spend_vis" ] && seg 3 1 "$spend_vis" "$spend_ren" glue
+  if [ -n "$allow" ]; then
+    local per="/h"; [ "$unit" = 86400 ] && per="/d"
+    seg 3 2 "≤${allow}%${per}" "${DIM}≤${allow}%${per}${RESET}" glue
+  fi
+  [ -n "$out" ] && seg 3 0 "$out" "${BOLD}${FG_RED}${out}${RESET}" glue
+}
+# A window's Loki sum as add_limit's <spend vis> <spend ren>, "≥" when Loki is behind
+window_spend() {
+  spend_vis=""; spend_ren=""
+  [ -n "$1" ] || return 0
+  local m; money m "$1"
+  spend_vis="${ge}\$${m}"; spend_ren="${FG_WHITE}${ge}\$${m}${RESET}"
+}
 if [ -n "$loki_err" ]; then
   seg 3 0 "⚠ ${loki_err}" "${BOLD}${FG_RED}⚠ ${loki_err}${RESET}"
+  add_limit "5h" "$five_pct" "$five_reset" 18000 900 3600
+  add_limit "7d" "$week_pct" "$week_reset" 604800 43200 86400
+  add_limit "spend" "$spend_pct" "$spend_reset"
 else
   ge=""; [ -n "$behind" ] && ge="≥"          # Loki behind: every sum is a floor
   # This prompt: the main thread plus everything it set off
@@ -782,10 +794,8 @@ else
   fi
   money m_h1 "$l_h1"
   [ "$m_h1" != "0.00" ] && seg 3 2 "🔥 ${ge}\$${m_h1}/h " "${FG_YELLOW}🔥 ${ge}\$${m_h1}/h${RESET}"
-  if [ -n "$l_w5h" ]; then
-    money m_w5h "$l_w5h"
-    seg 3 1 "5h ${ge}\$${m_w5h}" "${DIM}5h${RESET} ${FG_WHITE}${ge}\$${m_w5h}${RESET}"
-  fi
+  window_spend "$l_w5h"
+  add_limit "5h" "$five_pct" "$five_reset" 18000 900 3600 "$spend_vis" "$spend_ren"
   money m_today "$l_today"
   if [ -n "$behind" ]; then
     seg 3 0 "today ≥\$${m_today} ⚠ loki −\$${behind}" \
@@ -795,10 +805,9 @@ else
   fi
   split_parts headless "$l_today_headless" agents "$l_today_agents" aux "$l_today_aux"
   [ -n "$parts_vis" ] && seg 3 1 "$parts_vis" "$parts_ren" glue
-  if [ -n "$l_w7d" ]; then
-    money m_w7d "$l_w7d"
-    seg 3 1 "7d ${ge}\$${m_w7d}" "${DIM}7d${RESET} ${FG_WHITE}${ge}\$${m_w7d}${RESET}"
-  fi
+  window_spend "$l_w7d"
+  add_limit "7d" "$week_pct" "$week_reset" 604800 43200 86400 "$spend_vis" "$spend_ren"
+  add_limit "spend" "$spend_pct" "$spend_reset"
   # API errors in the last hour, any session: 429 is the rate limit, 529 an overload
   printf -v n_err '%.0f' "$l_err" 2>/dev/null || n_err=0
   if [ "$n_err" -gt 0 ] 2>/dev/null; then
