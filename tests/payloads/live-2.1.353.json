@@ -1,0 +1,84 @@
+{
+  "captured_at": 1797641610,
+  "source": "captured from a live 2.1.353 session, after a restart; ids and paths replaced",
+  "payload": {
+    "session_id": "22222222-3333-4444-8555-666666666666",
+    "transcript_path": "/nonexistent/transcript.jsonl",
+    "cwd": "/nonexistent/claude-statusline",
+    "scratchpad_dir": "/tmp/scratchpad",
+    "prompt_id": "77777777-8888-4999-aaaa-bbbbbbbbbbbb",
+    "effort": {
+      "level": "max"
+    },
+    "session_name": "Claude Code statusline development",
+    "model": {
+      "id": "claude-opus-5-5",
+      "display_name": "Opus 5.5"
+    },
+    "workspace": {
+      "current_dir": "/nonexistent/claude-statusline",
+      "project_dir": "/nonexistent/claude-statusline",
+      "added_dirs": [],
+      "repo": {
+        "host": "github.com",
+        "owner": "Machai-Kydoimos",
+        "name": "claude-statusline"
+      }
+    },
+    "version": "2.1.353",
+    "output_style": {
+      "name": "default"
+    },
+    "cost": {
+      "total_cost_usd": 13.87244051,
+      "total_duration_ms": 120649337,
+      "total_api_duration_ms": 2604145,
+      "total_lines_added": 550,
+      "total_lines_removed": 10
+    },
+    "context_window": {
+      "total_input_tokens": 229555,
+      "total_output_tokens": 8,
+      "context_window_size": 1000000,
+      "current_usage": {
+        "input_tokens": 2,
+        "output_tokens": 8,
+        "cache_creation_input_tokens": 7581,
+        "cache_read_input_tokens": 221972
+      },
+      "used_percentage": 33,
+      "remaining_percentage": 67
+    },
+    "exceeds_200k_tokens": true,
+    "prompt_cache": {
+      "warm": true,
+      "caching_observed": true,
+      "ttl": "1h",
+      "expires_at": 1797644952,
+      "requests": 39,
+      "misses": 0,
+      "expected_rebuilds": 0,
+      "hit_ratio": 0.9648053925786941,
+      "cache_write_tokens": 205351,
+      "miss_recache_tokens": 0,
+      "last_miss_at": null,
+      "last_miss_cause": null,
+      "miss_causes": {},
+      "recache_tokens_if_cold": 221974
+    },
+    "fast_mode": false,
+    "thinking": {
+      "enabled": true
+    },
+    "rate_limits": {
+      "five_hour": {
+        "used_percentage": 23,
+        "resets_at": 1797657600
+      },
+      "seven_day": {
+        "used_percentage": 79,
+        "resets_at": 1797800400
+      }
+    }
+  }
+}

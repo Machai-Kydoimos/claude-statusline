@@ -16,7 +16,8 @@ import pytest
 
 from statusline import STATUSLINE, SUBAGENT_STATUSLINE, load, render, run, visible, width
 
-FIXTURES = ["live-2.1.351.json", "startup-2.1.351.json", "docs-example.json"]
+FIXTURES = ["live-2.1.353.json", "live-2.1.351.json", "startup-2.1.351.json",
+            "docs-example.json"]
 
 # What a fake Loki answers: labelled sums as statusline.sh's one query asks for them.
 SUMS = [
@@ -94,19 +95,35 @@ def test_unreachable_loki_says_so_and_spares_lines_1_and_2(runtime_dir):
     assert visible(lines[2]) == "⚠ telemetry unreachable"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "the width limit is COLUMNS - 2, but Claude Code cuts a line wider than COLUMNS - 4 "
-    "with '…' (measured on 2.1.351; the statusline docs say the same)"))
-@pytest.mark.parametrize("fixture", ["live-2.1.351.json", "docs-example.json"])
-def test_lines_fit_inside_claude_codes_margin(fixture, runtime_dir, loki):
+@pytest.mark.parametrize("fixture", ["live-2.1.353.json", "live-2.1.351.json",
+                                     "docs-example.json"])
+def test_only_essentials_ever_reach_claude_codes_cut(fixture, runtime_dir, loki):
+    """Claude Code cuts a line wider than COLUMNS - 4 with '…' (measured on 2.1.351 and
+    2.1.353, as the statusline docs say). Segments must drop before that, so a line that
+    wide may only be its tier-0 essentials, which overflow by design: their width is the
+    line's width at COLUMNS=1, where everything else has dropped."""
     payload = load(fixture)
     loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
+    floor = [width(line) for line in render(payload, columns=1, runtime_dir=runtime_dir,
+                                             loki_url=loki.url).stdout.splitlines()]
     cut = []
     for columns in range(90, 201):
         result = render(payload, columns=columns, runtime_dir=runtime_dir, loki_url=loki.url)
-        cut += [(columns, n, width(line)) for n, line in enumerate(result.stdout.splitlines(), 1)
-                if width(line) > columns - 4]
-    assert not cut, f"(COLUMNS, line, width) cut by Claude Code: {cut}"
+        cut += [(columns, n, width(line))
+                for n, line in enumerate(result.stdout.splitlines(), 1)
+                if width(line) > max(columns - 4, floor[n - 1])]
+    assert not cut, f"(COLUMNS, line, width) cut by Claude Code: {cut}; essentials: {floor}"
+
+
+def test_a_narrow_terminal_still_exits_0_with_output(runtime_dir, loki):
+    """Claude Code shows nothing unless the script exits 0. Essentials overflow rather than
+    drop, so even a very narrow terminal gets three lines."""
+    payload = load("live-2.1.353.json")
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
+    for columns in (6, 12, 24, 40):
+        result = render(payload, columns=columns, runtime_dir=runtime_dir, loki_url=loki.url)
+        assert result.returncode == 0, (columns, result.stderr)
+        assert len(result.stdout.splitlines()) == 3, (columns, result.stdout)
 
 
 @pytest.mark.xfail(strict=True, reason=(

@@ -13,10 +13,11 @@
 #                  when Loki falls behind.
 #
 # Segments carry a tier (0 essential, 1 useful, 2 extra). If a line does not fit
-# $COLUMNS, the highest tier is dropped and the line rebuilt, so overflow eats the
-# least valuable segment rather than truncating whatever happens to be last. A glued
-# segment (seg's 5th argument) joins the one before it with a space instead of a
-# separator: a detail that drops on its own, so its tier is never below its anchor's.
+# the width Claude Code shows (see emit), the highest tier is dropped and the line
+# rebuilt, so overflow eats the least valuable segment rather than truncating
+# whatever happens to be last. A glued segment (seg's 5th argument) joins the one
+# before it with a space instead of a separator: a detail that drops on its own, so
+# its tier is never below its anchor's.
 #
 # Previous versions: statusline.sh.bak-2026-06-11 (single-line),
 #                    statusline.sh.bak-2026-09-05 (3-line, pre-prompt_cache),
@@ -162,7 +163,11 @@ seg() {
 emit() {
   local -n _P="$1" _W="$2" _T="$3" _G="$4"
   [ "${#_P[@]}" -eq 0 ] && return 0
-  local limit=$(( ${COLUMNS:-200} - 2 ))   # margin: emoji are 2 columns, ${#s} counts 1
+  # Claude Code indents each line 2 columns and cuts one wider than COLUMNS - 4 with
+  # "…" (measured on 2.1.351 and 2.1.353, as the statusline docs say). A statusLine
+  # "padding" of p in settings.json takes 2p more; this one sets none. Visible text
+  # already counts a 2-column emoji as 2 (see the ⚡, 🧠 and 🔥 segments).
+  local limit=$(( ${COLUMNS:-200} - 4 ))
   local -a keep=()
   local i k w n victim vt
   for i in "${!_P[@]}"; do keep+=("$i"); done
@@ -826,3 +831,6 @@ fi
 emit P1 W1 T1 G1
 emit P2 W2 T2 G2
 emit P3 W3 T3 G3
+# Claude Code shows nothing unless the script exits 0, so no last command's failure
+# may become the status: emit, for one, returns 1 when a line's segments all drop.
+exit 0
