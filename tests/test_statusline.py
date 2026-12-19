@@ -231,7 +231,9 @@ GRAFANA_LOKI = "http://127.0.0.1:1/api/datasources/proxy/uid/loki/loki/api/v1/qu
 
 def test_session_id_links_to_its_events_in_grafana(runtime_dir):
     payload = load("live-2.1.353.json")
-    out = render(payload, columns=200, runtime_dir=runtime_dir, loki_url=GRAFANA_LOKI).stdout
+    start = int(time.time()) - 5000
+    out = render(payload, columns=200, runtime_dir=runtime_dir, loki_url=GRAFANA_LOKI,
+                 env={"STATUSLINE_SESSION_START": str(start)}).stdout
     line2 = out.splitlines()[1]
     assert visible(line2).startswith("Claude Code statusline development │ id:22222222 │ ")
     url = re.search(r"\x1b\]8;;([^\x07]+)\x07[^\x1b]*\x1b\[2mid:", line2).group(1)
@@ -242,8 +244,7 @@ def test_session_id_links_to_its_events_in_grafana(runtime_dir):
     assert pane["datasource"] == "loki"
     assert pane["queries"][0]["expr"] == (
         '{service_name="claude-code"} | session_id="22222222-3333-4444-8555-666666666666"')
-    # From the session's start: here a week back, as the transcript does not exist
-    assert abs(int(pane["range"]["from"]) / 1000 - (time.time() - 604800)) < 60
+    assert pane["range"]["from"] == f"{start}000"        # from the session's start
 
 
 def test_session_id_is_plain_without_grafana(runtime_dir):
@@ -253,6 +254,138 @@ def test_session_id_is_plain_without_grafana(runtime_dir):
     line2 = out.splitlines()[1]
     assert "id:22222222" in visible(line2)
     assert "\x1b]8;;" not in line2
+
+
+# The session sum: from the session's start while it is young, then from a boundary an
+# hour back whose closed part is kept on disk, filled and moved by a background run.
+
+SUM = re.compile(r'\[(\d+)s\](?: offset (\d+)s)?\)\), "w", "(\w+)"')
+DAY = 86400
+
+
+def sums(loki) -> dict[str, list[tuple[int, int]]]:
+    """Every sum the fake Loki was asked for, by label: [(range, offset)] in seconds."""
+    found: dict[str, list[tuple[int, int]]] = {}
+    for path in loki.queries:
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(path).query).get("query", [""])[0]
+        for rng, off, label in SUM.findall(query):
+            found.setdefault(label, []).append((int(rng), int(off or 0)))
+    return found
+
+
+def session_file(runtime_dir, payload):
+    return runtime_dir / "state" / "claude-statusline" / f"session-{payload['session_id']}"
+
+
+def wait_for(path, timeout=10.0) -> str:
+    end = time.time() + timeout
+    while time.time() < end:
+        if path.exists():
+            return path.read_text()
+        time.sleep(0.05)
+    raise AssertionError(f"{path} never appeared")
+
+
+def render_at(payload, runtime_dir, loki, started, columns=400):
+    return render(payload, columns=columns, runtime_dir=runtime_dir, loki_url=loki.url,
+                  env={"STATUSLINE_SESSION_START": str(started)})
+
+
+def test_a_young_session_sums_from_its_start(runtime_dir, loki):
+    payload = load("live-2.1.353.json")
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
+    render_at(payload, runtime_dir, loki, int(time.time()) - 3600)
+    [(rng, off)] = sums(loki)["session"]
+    assert 3660 <= rng <= 3665 and off == 0          # the hour, plus a minute's margin
+    assert not session_file(runtime_dir, payload).parent.exists()   # nothing kept, no job
+
+
+def test_an_old_session_asks_loki_only_since_its_boundary(runtime_dir, loki):
+    payload = load("live-2.1.353.json")
+    cost = payload["cost"]["total_cost_usd"]
+    state = session_file(runtime_dir, payload)
+    state.parent.mkdir(parents=True)
+    state.write_text(f"{int(time.time()) - 1800} 4000000\n")   # $4.00 before half an hour ago
+    loki.results = with_session(payload, cost - 4.0)
+    line4 = visible(render_at(payload, runtime_dir, loki, int(time.time()) - 200 * DAY)
+                    .stdout.splitlines()[3])
+    assert "≥" not in line4                          # $4.00 on disk + the tail = line 3's cost
+    for label, ranges in sums(loki).items():         # 200 days old, yet no sum reaches back
+        assert all(rng <= 7 * DAY + 60 for rng, _ in ranges), (label, ranges)
+    [(rng, _)] = sums(loki)["session"]
+    assert 1800 <= rng <= 1805
+    # A dollar short of line 3, for longer than the grace period: the floors show
+    loki.results = with_session(payload, cost - 5.0)
+    marker = runtime_dir / f"claude-statusline-loki-{payload['session_id']}"
+    marker.write_text(f"{int(time.time()) - 30}\n")
+    line4 = visible(render_at(payload, runtime_dir, loki, int(time.time()) - 200 * DAY)
+                    .stdout.splitlines()[3])
+    assert "today ≥$15.00 ⚠ loki −$1.00" in line4, line4
+
+
+def test_an_old_session_without_its_sum_fills_it_in_the_background(runtime_dir, loki):
+    payload = load("live-2.1.353.json")
+    started = int(time.time()) - 200 * DAY
+    loki.results = SUMS + [({"w": "session_closed"}, 7.25)]
+    line4 = visible(render_at(payload, runtime_dir, loki, started).stdout.splitlines()[3])
+    assert "≥" not in line4 and "session" not in sums(loki)   # no self-check until it lands
+    boundary, total = wait_for(session_file(runtime_dir, payload)).split()
+    assert abs(int(boundary) - (time.time() - 3600)) < 30 and total == "7250000"
+    [(rng, off)] = sums(loki)["session_closed"]      # the session up to an hour ago, once
+    assert off == 3600 and abs(rng - (time.time() - 3600 - (started - 60))) < 30
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"] - 7.25)
+    line4 = visible(render_at(payload, runtime_dir, loki, started).stdout.splitlines()[3])
+    assert "≥" not in line4
+    [(rng, _)] = sums(loki)["session"]               # and from then on, only the last hour
+    assert 3600 <= rng <= 3630
+
+
+def test_the_boundary_moves_forward_once_two_hours_back(runtime_dir, loki):
+    payload = load("live-2.1.353.json")
+    state = session_file(runtime_dir, payload)
+    state.parent.mkdir(parents=True)
+    state.write_text(f"{int(time.time()) - 3 * 3600} 1000000\n")
+    loki.results = SUMS + [({"w": "session_closed"}, 2.5)]
+    render_at(payload, runtime_dir, loki, int(time.time()) - 200 * DAY)
+    assert "session" not in sums(loki)               # the tail would be three hours: moved first
+    end = time.time() + 10
+    while state.read_text().split()[1] == "1000000" and time.time() < end:
+        time.sleep(0.05)
+    boundary, total = state.read_text().split()
+    assert abs(int(boundary) - (time.time() - 3600)) < 30 and total == "3500000"
+    [(rng, off)] = sums(loki)["session_closed"]
+    assert off == 3600 and 7195 <= rng <= 7205       # from the old boundary to an hour ago
+
+
+def test_a_failing_loki_is_asked_again_only_after_five_minutes(runtime_dir):
+    """The background run fails at once against an unreachable Loki, so nothing lands."""
+    payload = load("live-2.1.353.json")
+    started = str(int(time.time()) - 200 * DAY)
+    attempt = session_file(runtime_dir, payload).with_suffix(".try")
+    render(payload, columns=200, runtime_dir=runtime_dir, env={"STATUSLINE_SESSION_START": started})
+    assert abs(int(attempt.read_text()) - time.time()) < 5
+    attempt.write_text(f"{int(time.time()) - 100}\n")
+    render(payload, columns=200, runtime_dir=runtime_dir, env={"STATUSLINE_SESSION_START": started})
+    assert abs(int(attempt.read_text()) - (time.time() - 100)) < 5   # not again yet
+    attempt.write_text(f"{int(time.time()) - 400}\n")
+    render(payload, columns=200, runtime_dir=runtime_dir, env={"STATUSLINE_SESSION_START": started})
+    assert abs(int(attempt.read_text()) - time.time()) < 5            # again
+
+
+def test_the_first_prompt_after_a_resume_is_bounded(runtime_dir, loki):
+    """Not summed from the session's start, 200 days back, but from when it appeared."""
+    payload = load("live-2.1.353.json")
+    started = int(time.time()) - 200 * DAY
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
+    waiting = {k: v for k, v in payload.items() if k != "prompt_id"}   # resumed, no prompt yet
+    render_at(waiting, runtime_dir, loki, started)
+    render_at(payload, runtime_dir, loki, started)
+    assert all(rng <= 125 for rng, _ in sums(loki)["prompt"]), sums(loki)["prompt"]
+    # With no render on record at all, the fallback stops a day back
+    (runtime_dir / f"claude-statusline-prompt-{payload['session_id']}").unlink()
+    loki.queries.clear()
+    render_at(payload, runtime_dir, loki, started)
+    assert all(DAY + 115 <= rng <= DAY + 125 for rng, _ in sums(loki)["prompt"])
 
 
 def test_subagent_rows(runtime_dir):

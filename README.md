@@ -78,16 +78,27 @@ version. Claude Code picks up edits to the scripts at the next render, with no r
 
 ## State files
 
-These are kept in `$XDG_RUNTIME_DIR`:
+These are kept in `$XDG_RUNTIME_DIR`, which a reboot clears:
 
 | File | Holds |
 | --- | --- |
 | `claude-statusline-w7d` | the 7-day sum, reused for 60 s across sessions |
-| `claude-statusline-prompt-<session>` | the live prompt id and when a render first saw it |
+| `claude-statusline-prompt-<session>` | the live prompt id and when a render first saw it (`-` before the first prompt) |
 | `claude-statusline-loki-<session>` | when Loki first fell behind line 3's cost |
 
+One is kept in `$XDG_STATE_HOME` (`~/.local/state`), because it must outlive reboots:
+`claude-statusline/session-<session>` holds a boundary an hour back and the session's Loki
+sum up to it, in micro-dollars. Each render then asks Loki only for the time since, so a
+session resumed months later costs no more than a new one; summing from the start took
+1.55 s at 180 days, past the 1 s timeout. A background run of the script fills the file
+for a session first seen when over two hours old, and moves the boundary forward once it
+is two hours back. Beside it, `.try` limits that to once every five minutes and `.lock`
+to one run at a time.
+
 Running the script by hand with an old payload writes that payload's `prompt_id` into the
-session's prompt file. Point `XDG_RUNTIME_DIR` at a scratch directory when testing.
+session's prompt file. Point `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` at a scratch directory
+when testing; `STATUSLINE_SESSION_START` (epoch seconds) stands in for the transcript's
+birth time.
 
 ## History
 

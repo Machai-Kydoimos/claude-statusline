@@ -41,7 +41,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 for f in "${files[@]}"; do bash -n "$f"; done
 for p in tests/payloads/*.json; do
-  if ! out=$(jq .payload "$p" | COLUMNS=120 XDG_RUNTIME_DIR="$scratch" \
+  if ! out=$(jq .payload "$p" | COLUMNS=120 XDG_RUNTIME_DIR="$scratch" XDG_STATE_HOME="$scratch" \
              STATUSLINE_LOKI_URL=http://127.0.0.1:1/unreachable bash statusline.sh); then
     echo "install.sh: statusline.sh failed on $p" >&2; exit 1
   fi

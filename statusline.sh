@@ -43,6 +43,22 @@ export LC_NUMERIC=C
 export LC_CTYPE="${LC_CTYPE:-C.UTF-8}"
 case "$LC_CTYPE" in *[Uu][Tt][Ff]*) ;; *) export LC_CTYPE=C.UTF-8 ;; esac
 
+# Background run, started by the session sum on line 4: sums one stretch of this
+# session's cost in Loki with a long timeout, and moves the session's closed sum (kept
+# on disk) forward by it. Arguments: the state file, Loki's URL, the query, the time to
+# evaluate it at, the new boundary, and the sum so far in micro-dollars.
+if [ "${1:-}" = --advance-session ]; then
+  f=$2 url=$3 q=$4 at=$5 t=$6 s=$7
+  exec 9> "$f.lock" || exit 0
+  flock -n 9 || exit 0
+  r=$(curl -s -m 30 --get "$url" --data-urlencode "query=$q" --data-urlencode "time=$at") || exit 0
+  u=$(jq -r 'if .status == "success" then [.data.result[] | select(.metric.w == "session_closed")
+             | .value[1] | tonumber] | (add // 0) * 1000000 | round else empty end' <<< "$r" 2>/dev/null)
+  [[ $u =~ ^[0-9]+$ && $s =~ ^[0-9]+$ ]] || exit 0
+  printf '%s %s\n' "$t" "$(( s + u ))" > "$f.tmp" && mv -f "$f.tmp" "$f"
+  exit 0
+fi
+
 input=$(cat)
 
 # ── ANSI colors, as real escape bytes ────────────────────────────────────────
@@ -306,10 +322,18 @@ eval "$(printf '%s' "$input" | jq -r '
 ' 2>/dev/null)"
 now=$EPOCHSECONDS
 
-# Session start: the transcript's birth time, or a week back if unknown. Line 2's link
-# and line 4's session sum reach back to it.
-born=$(stat -c %W "$transcript" 2>/dev/null)
-[[ $born =~ ^[1-9][0-9]*$ ]] || born=$(( now - 604800 ))
+# Session start: the transcript's birth time. No transcript yet means a new session; a
+# filesystem that records no birth time gets a week back. STATUSLINE_SESSION_START
+# overrides it, for tests. Line 2's link and line 4's session sum reach back to it.
+born=${STATUSLINE_SESSION_START:-}
+if [[ ! $born =~ ^[1-9][0-9]*$ ]]; then
+  if [ -n "$transcript" ] && [ -e "$transcript" ]; then
+    born=$(stat -c %W "$transcript" 2>/dev/null)
+    [[ $born =~ ^[1-9][0-9]*$ ]] || born=$(( now - 604800 ))
+  else
+    born=$(( now - 60 ))
+  fi
+fi
 span=$(( now - born + 60 ))
 
 # Loki, which line 4 sums, by default through the local Grafana's datasource proxy.
@@ -644,12 +668,13 @@ fi
 # they add up to what line 3 shows for this session, and they include headless
 # (claude -p) runs. One request returns labelled sums: this prompt (by query
 # source, plus its request count), the last hour, this 5-hour limit window, today
-# since local midnight (by query source), this 7-day limit window and this
-# session, plus the last hour's API errors by status code. The session sum is a
-# self-check: staying below line 3's cost for 20 s means events are not arriving
-# (collector down, or this session not exporting), so every sum is only a floor;
-# the grace period covers Claude Code's 5-second export batches. A failure never
-# shows as $0: unreachable, a query error, and falling behind each say so.
+# since local midnight (by query source), this 7-day limit window and this session
+# (since a boundary kept on disk, see below), plus the last hour's API errors by
+# status code. The session sum is a self-check: staying below line 3's cost for 20 s
+# means events are not arriving (collector down, or this session not exporting), so
+# every sum is only a floor; the grace period covers Claude Code's 5-second export
+# batches. A failure never shows as $0: unreachable, a query error, and falling
+# behind each say so.
 #
 # Query sources group as on the Grafana dashboard, with sdk split out:
 # repl_main_thread… → main, sdk → headless (claude -p), agent:… and hook_agent →
@@ -658,9 +683,9 @@ fi
 # sum includes its agents.
 LOKI_REQ='{service_name="claude-code"} | event_name="api_request"'
 LOKI_ERR='{service_name="claude-code"} | event_name="api_error"'
-loki_sum() {     # <label> <extra filter> <range in seconds> [label to split by]
-  printf 'label_replace(sum%s(sum_over_time(%s%s | unwrap cost_usd [%ss])), "w", "%s", "", "")' \
-    "${4:+ by ($4) }" "$LOKI_REQ" "$2" "$3" "$1"
+loki_sum() {     # <label> <extra filter> <range in seconds> [label to split by] [offset in s]
+  printf 'label_replace(sum%s(sum_over_time(%s%s | unwrap cost_usd [%ss]%s)), "w", "%s", "", "")' \
+    "${4:+ by ($4) }" "$LOKI_REQ" "$2" "$3" "${5:+ offset ${5}s}" "$1"
 }
 loki_count() {   # <label> <selector and filters> <range in seconds> [label to split by]
   printf 'label_replace(sum%s(count_over_time(%s [%ss])), "w", "%s", "", "")' \
@@ -711,36 +736,76 @@ if [ -n "$week_reset" ] && [ "$week_reset" -gt "$now" ] 2>/dev/null; then
     q="$q or $(loki_sum w7d '' "$(window_range "$week_reset" 604800)")"
   fi
 fi
+# This session's sum, for the self-check below. Summed from the session's start it
+# costs about 11 ms per day of age (344 ms at 30 days, 1.55 s at 180; measured
+# 2026-12-19), and with transcripts kept 274 days a session resumed months later
+# would outlast the 1 s timeout and blank this line. So the sum up to an hour ago (a
+# boundary late events rarely cross) is kept per session where reboots leave it, and
+# a render asks Loki only for the time since. Once that boundary is two hours back, or
+# for a session first seen when older than that, a background run of this script
+# moves it forward with a 30 s timeout; until that lands, the self-check waits.
+sess_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-statusline"
+sess_file="" sess_T=$(( born - 60 )) sess_S=0   # boundary (epoch s), sum before it (µ$)
+sess_advance() {
+  local t_new=$(( now - 3600 )) tried=""
+  [ "$t_new" -gt "$sess_T" ] || return 0
+  [ -f "$sess_file.try" ] && read -r tried < "$sess_file.try"
+  [[ $tried =~ ^[0-9]+$ ]] && [ $(( now - tried )) -lt 300 ] && return 0  # once per 5 min
+  mkdir -p "$sess_dir" || return 0
+  printf '%s\n' "$now" > "$sess_file.try" || return 0
+  setsid -f bash "${BASH_SOURCE[0]}" --advance-session "$sess_file" "$LOKI_URL" \
+    "$(loki_sum session_closed " | session_id=\"$session_id\"" $(( t_new - sess_T )) "" 3600)" \
+    "$now" "$t_new" "$sess_S" < /dev/null > /dev/null 2>&1
+}
 if [[ $session_id =~ ^[0-9a-f-]+$ ]]; then
-  l_session=0
-  q="$q or $(loki_sum session " | session_id=\"$session_id\"" "$span")"
+  sess_file="$sess_dir/session-$session_id"
+  if [ -f "$sess_file" ]; then
+    read -r st ss < "$sess_file"
+    if [[ $st =~ ^[0-9]+$ && $ss =~ ^[0-9]+$ ]] && [ "$st" -ge "$sess_T" ] && [ "$st" -le "$now" ]; then
+      sess_T=$st sess_S=$ss
+    fi
+  fi
+  if [ $(( now - sess_T )) -le 7200 ]; then
+    l_session=0
+    q="$q or $(loki_sum session " | session_id=\"$session_id\"" $(( now - sess_T )))"
+  else
+    sess_advance
+  fi
 fi
 # A prompt's requests all come after it was sent, so its sums reach back only to
 # when it was sent, not to the session's start. A prompt_id that differs from the
-# one the last render saw was sent since then — within 10 s (refreshInterval) —
-# so that render's time, less two minutes, bounds it. With no earlier render on
-# record (a first render, or the script just installed mid-prompt), the session
-# start does. prompt_id is absent until the process's first prompt.
+# one the last render saw was sent since then, within 10 s (refreshInterval), so
+# that render's time, less two minutes, bounds it. prompt_id is absent until the
+# process's first prompt; such a render is recorded as "-", so after a resume the
+# first prompt is bounded too, not summed from the session's start. With no render
+# on record at all (the script installed mid-prompt), the session start bounds it,
+# but never more than a day back.
+prompt_file=""
+[[ $session_id =~ ^[0-9a-f-]+$ ]] && prompt_file="${XDG_RUNTIME_DIR:-/tmp}/claude-statusline-prompt-${session_id}"
 if [[ $prompt_id =~ ^[0-9a-f-]+$ ]]; then
-  p_span=$span
-  if [[ $session_id =~ ^[0-9a-f-]+$ ]]; then
-    prompt_file="${XDG_RUNTIME_DIR:-/tmp}/claude-statusline-prompt-${session_id}"
-    p_id="" p_seen=""
+  p_fallback=$(( born > now - 86400 ? born : now - 86400 ))
+  p_seen=""
+  if [ -n "$prompt_file" ]; then
+    p_id=""
     if [ -f "$prompt_file" ]; then
       read -r p_id p_seen < "$prompt_file"
       [ "$p_id" != "$prompt_id" ] && p_seen=$now
     fi
-    [[ $p_seen =~ ^[0-9]+$ ]] || p_seen=$born
+    [[ $p_seen =~ ^[0-9]+$ ]] || p_seen=$p_fallback
     [ "$p_id" = "$prompt_id" ] || printf '%s %s\n' "$prompt_id" "$p_seen" > "$prompt_file"
-    p_span=$(( now - p_seen + 120 ))
-    [ "$p_span" -gt "$span" ] && p_span=$span
   fi
+  [[ $p_seen =~ ^[0-9]+$ ]] || p_seen=$p_fallback
+  p_span=$(( now - p_seen + 120 ))
+  [ "$p_span" -gt "$span" ] && p_span=$span
   l_prompt=0
   q="$q or $(loki_sum prompt " | prompt_id=\"$prompt_id\"" "$p_span" query_source)"
   q="$q or $(loki_count prompt_n "$LOKI_REQ | prompt_id=\"$prompt_id\"" "$p_span")"
+elif [ -n "$prompt_file" ] && [ ! -f "$prompt_file" ]; then
+  printf '%s %s\n' - "$now" > "$prompt_file"
 fi
 q="$q or $(loki_count err "$LOKI_ERR" 3600 status_code)"
-loki_resp=$(curl -s -m 1 --get "$LOKI_URL" --data-urlencode "query=$q" -w $'\n%{http_code}' 2>/dev/null)
+loki_resp=$(curl -s -m 1 --get "$LOKI_URL" --data-urlencode "query=$q" --data-urlencode "time=$now" \
+  -w $'\n%{http_code}' 2>/dev/null)
 loki_rc=$?
 loki_code=${loki_resp##*$'\n'}
 case $loki_rc in
@@ -766,6 +831,7 @@ if [ -z "$loki_err" ] && [ -n "$l_session" ] && [ -n "$cost_usd" ]; then
   behind_file="${XDG_RUNTIME_DIR:-/tmp}/claude-statusline-loki-${session_id}"
   printf -v cc_m '%.0f' "${cost_usd}e3" 2>/dev/null || cc_m=0
   printf -v lk_m '%.0f' "${l_session}e3" 2>/dev/null || lk_m=0
+  lk_m=$(( lk_m + sess_S / 1000 ))            # plus the part before the boundary, from disk
   gap=$(( cc_m - lk_m ))
   if [ "$gap" -gt 5 ]; then
     first=""; [ -f "$behind_file" ] && read -r first < "$behind_file"
