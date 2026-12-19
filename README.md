@@ -7,7 +7,7 @@ per-request cost from a local Loki.
 | File | Run by Claude Code as |
 | --- | --- |
 | `statusline.sh` | the `statusLine` command: reads the session JSON on stdin, prints three lines |
-| `subagent-statusline.sh` | the `subagentStatusLine` command: one `{"id","content"}` JSON line per agent-panel row |
+| `subagent-statusline.sh` | the `subagentStatusLine` command (deprecated, see below): one `{"id","content"}` JSON line per agent-panel row |
 | `settings-fragment.json` | the two settings keys as they stand in `~/.claude/settings.json` |
 
 ## What it shows
@@ -28,6 +28,16 @@ per-request cost from a local Loki.
 Each segment has a tier (0 essential, 1 useful, 2 extra, 3 redundant). Claude Code cuts a line
 wider than `COLUMNS` − 4 with `…` (measured on 2.1.351 and 2.1.353), so a line that would be
 wider drops its least valuable segment first instead.
+
+## Agent rows
+
+`subagent-statusline.sh` draws each row of the agent panel: name · model and effort · tokens
+(with the context share they bound) · tokens per second · elapsed · status │ what the agent is
+doing. Claude Code still runs it, every 5 s while an agent works (measured on 2.1.353), but
+`subagentStatusLine` is deprecated "in favor of mods and will stop working in a future
+release", and a notice at startup says so. When it stops, the rows fall back to Claude Code's
+own. The plan, then or before: rebuild it as a mod that hooks `ui.render` for `AgentRow`,
+which also carries each agent's own cost. The main status line stays a command.
 
 ## Installing
 
