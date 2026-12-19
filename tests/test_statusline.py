@@ -206,14 +206,14 @@ def repo_segment(payload, runtime_dir):
     return visible(line1).split(" │ ")[1], links
 
 
-def test_repo_shows_its_owner_even_when_its_name_is_the_directorys(runtime_dir):
+def test_repo_shows_host_and_owner_even_when_its_name_is_the_directorys(runtime_dir):
     payload = load("live-2.1.353.json")      # directory and repo both claude-statusline
     assert repo_segment(payload, runtime_dir) == (
-        "Machai-Kydoimos/claude-statusline",
+        "github.com/Machai-Kydoimos/claude-statusline",
         ["https://github.com/Machai-Kydoimos/claude-statusline"])
 
 
-def test_repo_off_github_names_its_host(runtime_dir):
+def test_repo_on_gitlab_shows_its_host_and_group(runtime_dir):
     """A GitLab project, nested group included, shows as host/group/name."""
     payload = load("live-2.1.353.json")
     payload["workspace"]["repo"] = {"host": "gitlab.example.org", "owner": "group/subgroup",

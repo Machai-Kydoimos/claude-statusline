@@ -13,8 +13,9 @@ per-request cost from a local Loki.
 ## What it shows
 
 1. **Where:** the working directory, which follows Claude's `cd` (+ added dirs; the project,
-   when it is outside it) · repo, as owner/name (host/group/name off GitHub, such as a GitLab
-   project), linked to its page · git branch, dirty, ahead/behind · worktree · PR/MR.
+   when it is outside it) · repo, as host/owner/name (`github.com/owner/name`, or a GitLab
+   project's host/group/name), linked to its page · git branch, dirty, ahead/behind ·
+   worktree · PR/MR.
 2. **Session:** name · ID · vim mode · model · effort · fast mode · thinking · agent · remote ·
    output style · version. The ID (`id:2ae4fe77`, the start of the one that `claude --resume`,
    the transcript's file name and Loki use) links to Grafana Explore, showing the session's

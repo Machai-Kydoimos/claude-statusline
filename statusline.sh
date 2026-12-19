@@ -364,14 +364,13 @@ if [ "${added_dirs:-0}" -gt 0 ] 2>/dev/null; then
   seg 1 2 "$dirs_label" "${FG_CYAN}${dirs_label}${RESET}" glue
 fi
 
-# Repository: owner/name as Claude Code reads it from the remote, with the host in
-# front when it is not GitHub, so a GitLab project shows as host/group/name. Shown
-# even when the name repeats the directory's, since the owner and host are news. A
+# Repository: host/owner/name as Claude Code reads it from the remote, so GitHub and
+# GitLab look alike (github.com/owner/name, gitlab.example.org/group/name). Shown
+# even when the name repeats the directory's, since the host and owner are news. A
 # host that is a domain (not an ssh alias) also gives a link to the web page.
 if [ -n "$repo_name" ]; then
   repo_path="${repo_owner:+$repo_owner/}${repo_name}"
-  repo_label=$repo_path
-  [ -n "$repo_host" ] && [ "$repo_host" != github.com ] && repo_label="${repo_host}/${repo_path}"
+  repo_label="${repo_host:+$repo_host/}${repo_path}"
   repo_ren="${DIM}${repo_label}${RESET}"
   if [[ $repo_host =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ && $repo_path =~ ^[A-Za-z0-9._/-]+$ ]]; then
     repo_ren="${ESC}]8;;https://${repo_host}/${repo_path}${BEL}${repo_ren}${ESC}]8;;${BEL}"
