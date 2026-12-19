@@ -199,6 +199,33 @@ def test_line_1_shows_the_working_directory(runtime_dir):
     assert where(payload, runtime_dir) == "~ (project claude-statusline)"
 
 
+def repo_segment(payload, runtime_dir):
+    """Line 1's repository segment, as shown, and the link it carries."""
+    line1 = render(payload, columns=400, runtime_dir=runtime_dir).stdout.splitlines()[0]
+    links = re.findall(r"\x1b\]8;;(https://[^\x07]+)\x07", line1)
+    return visible(line1).split(" │ ")[1], links
+
+
+def test_repo_shows_host_and_owner_even_when_its_name_is_the_directorys(runtime_dir):
+    payload = load("live-2.1.353.json")      # directory and repo both claude-statusline
+    assert repo_segment(payload, runtime_dir) == (
+        "github.com/Machai-Kydoimos/claude-statusline",
+        ["https://github.com/Machai-Kydoimos/claude-statusline"])
+
+
+def test_repo_on_gitlab_shows_its_host_and_group(runtime_dir):
+    """A GitLab project, nested group included, shows as host/group/name."""
+    payload = load("live-2.1.353.json")
+    payload["workspace"]["repo"] = {"host": "gitlab.example.org", "owner": "group/subgroup",
+                                    "name": "claude-statusline"}
+    assert repo_segment(payload, runtime_dir) == (
+        "gitlab.example.org/group/subgroup/claude-statusline",
+        ["https://gitlab.example.org/group/subgroup/claude-statusline"])
+    payload["workspace"]["repo"]["host"] = "gitlab-work"   # an ssh alias: no web page
+    assert repo_segment(payload, runtime_dir) == (
+        "gitlab-work/group/subgroup/claude-statusline", [])
+
+
 GRAFANA_LOKI = "http://127.0.0.1:1/api/datasources/proxy/uid/loki/loki/api/v1/query"
 
 
