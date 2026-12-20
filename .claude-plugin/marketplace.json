@@ -1,0 +1,14 @@
+{
+  "name": "statusline",
+  "description": "The claude-statusline mods: /sl, which sets how much the status line shows",
+  "owner": {
+    "name": "Machai-Kydoimos"
+  },
+  "plugins": [
+    {
+      "name": "statusline-levels",
+      "source": "./mod",
+      "description": "/sl: choose how much the claude-statusline status line shows, with an arrow-key picker or arguments"
+    }
+  ]
+}

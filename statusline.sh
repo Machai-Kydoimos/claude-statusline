@@ -78,8 +78,9 @@ fi
 #         the level. A detail never shows without its segment.
 # loki    the Loki query endpoint line 4 sums; without one, those figures are left out.
 #         Through Grafana's datasource proxy, it also links line 2's session ID.
-# `statusline.sh --list` shows every name and what the config does with it;
-# `statusline.sh --set level=lean cache=false` writes the file (name= removes a key).
+# `statusline.sh --list` shows every name and what the config does with it, and
+# `--json` the same for programs (the /sl command); `statusline.sh --set level=lean
+# cache=false` writes the file (name= removes a key).
 
 # Every segment as name:line:tier, in drawing order. The tier is the usual one: the
 # cache is tier 0 when cold, the cost tier 0 without rate limits (API billing), and the
@@ -103,6 +104,7 @@ declare -A SEG_NOTE=(
 )
 LINE_NAMES=(- where session usage account)
 declare -A GROUP=([money]="cost prompt hour today 5h.spend 7d.spend" [limits]="5h 7d spend")
+LEVELS=(minimal lean standard full)
 declare -A LEVEL_TIER=([minimal]=0 [lean]=0 [standard]=1 [full]=3)
 declare -A LEVEL_LAYOUT=([minimal]=compact [lean]=compact [standard]=lines [full]=lines)
 declare -A LEVEL_SHOW=([minimal]="where=false today=false")
@@ -226,7 +228,7 @@ shown() { decide "$1" "${SEG_TIER[$1]}" "${SEG_LINE[$1]}"; }   # <name>: by its 
 
 # --list and --set: the config from the command line; no payload is read.
 cli_usage() {
-  printf '%s\n' 'usage: statusline.sh --list' \
+  printf '%s\n' 'usage: statusline.sh --list | --json' \
     '       statusline.sh --set name=value...   name: level, layout, loki or a show name;' \
     '                                           name= removes it' >&2
 }
@@ -259,6 +261,37 @@ cli_list() {
   printf 'levels  minimal: lean without where and today, compact · lean: tier 0, compact\n'
   printf '        standard: tiers 0-1 · full: every tier\n'
   [ "${#PROBLEMS[@]}" -eq 0 ] || { printf '\nproblems: %s\n' "${PROBLEMS[*]}"; return 1; }
+}
+# --list for programs: the config, and each segment with whether it shows and why
+cli_json() {
+  local s n tier shown k shows="" listed="" exists="" layout_from=level
+  for k in "${!SHOW[@]}"; do shows+="${k}=${SHOW[$k]}"$'\n'; done
+  [ "${#PROBLEMS[@]}" -gt 0 ] && printf -v listed '%s\n' "${PROBLEMS[@]}"
+  [ -f "$cfg_file" ] && exists=1
+  [ -n "${cfg_layout:-}" ] && [ "$layout" = "$cfg_layout" ] && layout_from=config
+  for s in "${SEGMENTS[@]}"; do
+    n=${s%%:*}; tier=${SEG_TIER[$n]}
+    if decide "$n" "$tier" "${SEG_LINE[$n]}"; then shown=true; else shown=false; fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "${SEG_LINE[$n]}" "$tier" "$shown" "$DECIDED_BY" \
+      "${SEG_NOTE[$n]:-}"
+  done | jq -R -s --arg config "$cfg_file" --arg exists "$exists" --arg level "$level" \
+    --arg level_from "$level_from" --arg layout "$layout" --arg layout_from "$layout_from" \
+    --arg loki "${LOKI_URL:-}" --arg shows "$shows" --arg problems "$listed" \
+    --arg levels "${LEVELS[*]}" --arg lines "${LINE_NAMES[*]:1}" \
+    --arg money "${GROUP[money]}" --arg limits "${GROUP[limits]}" '
+    def rows($t): $t | split("\n") | map(select(. != ""));
+    def blank: if . == "" then null else . end;
+    { config: $config, exists: ($exists == "1"),
+      level: $level, level_from: $level_from, layout: $layout, layout_from: $layout_from,
+      loki: ($loki | blank),
+      show: (rows($shows) | map(split("=") | {key: .[0], value: (.[1] == "true")}) | from_entries),
+      levels: ($levels | split(" ")), lines: ($lines | split(" ")),
+      groups: {money: ($money | split(" ")), limits: ($limits | split(" "))},
+      segments: (rows(.) | map(split("\t") | {
+        name: .[0], line: .[1], tier: (.[2] | tonumber),
+        at: (if .[2] == "0" then "lean" elif .[2] == "1" then "standard" else "full" end),
+        shown: (.[3] == "true"), by: (.[4] | blank), note: (.[5] | blank)})),
+      problems: rows($problems) }'
 }
 cli_set() {
   local kv k v base new target tmp ops=()
@@ -308,6 +341,7 @@ cli_set() {
 case ${1:-} in
   "") ;;
   --list) cfg_parse; cfg_load; cli_list; exit ;;
+  --json) cfg_parse; cfg_load; cli_json; exit ;;
   --set) shift; cfg_parse; cfg_load; cli_set "$@"; exit ;;
   *) cli_usage; exit 2 ;;
 esac

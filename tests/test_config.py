@@ -280,3 +280,43 @@ def test_set_keeps_a_linked_file_linked(runtime_dir, tmp_path):
     assert cli(runtime_dir, "--set", "level=lean").returncode == 0
     assert (runtime_dir / "config.json").is_symlink()
     assert json.loads(real.read_text()) == {"layout": "compact", "level": "lean"}
+
+
+def test_json_says_what_list_says_for_programs(runtime_dir):
+    """--json is --list for programs (the /sl command): the config, and each segment with
+    its line, tier, the level that shows it, whether it shows now and which key decided."""
+    (runtime_dir / "config.json").write_text(json.dumps(
+        {"level": "lean", "show": {"money": False, "version": True, "verison": True}}))
+    result = cli(runtime_dir, "--json")
+    assert result.returncode == 0 and result.stderr == "", result
+    doc = json.loads(result.stdout)
+    assert {k: v for k, v in doc.items() if k not in ("segments", "groups")} == {
+        "config": str(runtime_dir / "config.json"), "exists": True,
+        "level": "lean", "level_from": "config", "layout": "compact", "layout_from": "level",
+        "loki": None, "show": {"money": False, "version": True},
+        "levels": ["minimal", "lean", "standard", "full"],
+        "lines": ["where", "session", "usage", "account"],
+        "problems": ["config: unknown name 'verison'"]}
+    assert doc["groups"] == {"money": ["cost", "prompt", "hour", "today", "5h.spend", "7d.spend"],
+                             "limits": ["5h", "7d", "spend"]}
+    segments = {s["name"]: s for s in doc["segments"]}
+    assert segments["cost"] == {"name": "cost", "line": "usage", "tier": 1, "at": "standard",
+                                "shown": False, "by": "money",
+                                "note": "lean too without rate limits (API billing)"}
+    assert segments["version"]["shown"] and segments["version"]["by"] == "version"
+    assert segments["dir"] == {"name": "dir", "line": "where", "tier": 0, "at": "lean",
+                               "shown": True, "by": None, "note": None}
+    # Row for row, what --list says
+    listing = cli(runtime_dir, "--list").stdout
+    for name, segment in segments.items():
+        row = re.search(rf"^{re.escape(name)} +(\S+) +(\S+) +(shown|hidden)", listing, re.M)
+        assert row and row.groups() == (segment["line"], segment["at"],
+                                        "shown" if segment["shown"] else "hidden"), name
+    assert len(segments) == len(re.findall(r"^\S+ +(?:where|session|usage|account) ", listing, re.M))
+
+
+def test_json_on_no_config_file_says_so(runtime_dir):
+    doc = json.loads(cli(runtime_dir, "--json").stdout)
+    assert (doc["exists"], doc["level"], doc["level_from"], doc["show"], doc["problems"]) == (
+        False, "full", "default", {}, [])
+

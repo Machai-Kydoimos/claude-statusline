@@ -10,6 +10,7 @@ essentials to everything (see Configuration).
 | `statusline.sh` | the `statusLine` command: reads the session JSON on stdin, prints up to four lines |
 | `subagent-statusline.sh` | the `subagentStatusLine` command (deprecated, see below): one `{"id","content"}` JSON line per agent-panel row |
 | `settings-fragment.json` | the two settings keys as they stand in `~/.claude/settings.json` |
+| `mod/` | `statusline-levels`, a Claude Code mod that adds `/sl` (below) |
 
 ## What it shows
 
@@ -77,6 +78,46 @@ statusline.sh --list                          # every name, the level that shows
 statusline.sh --set level=lean cache=false    # write the file; name= removes a key
 STATUSLINE_LEVEL=lean claude                  # one session's level, over the file's
 ```
+
+A change shows at the status line's next refresh, every 10 s with `refreshInterval: 10`.
+Without a `refreshInterval`, Claude Code reruns the command only as the conversation moves.
+
+## The `/sl` command
+
+`mod/` holds `statusline-levels`, a Claude Code mod that adds `/sl`, the configuration
+above from Claude Code's prompt. It runs without a model turn, works while Claude is
+busy, and nothing it prints reaches the model.
+
+```text
+/sl                       pick a level with the arrow keys
+/sl lean                  set the level: minimal, lean, standard or full
+/sl show cost version     show names, whatever the level (or: +cost +version)
+/sl hide today money      hide names (or: -today -money)
+/sl reset cost            back to the level's choice; /sl reset alone: all of them, after asking
+/sl layout compact        lines, compact, or default (the level's own); bare, it asks
+/sl list                  what each line shows and hides; /sl list all: the full table
+```
+
+Bare `/sl` opens Claude Code's own question dialog over the four levels, each with a line on
+what it shows and the current one marked. Its last option, "Type something else", takes
+arguments (`lean +cost`). A misspelled name gets the nearest one suggested.
+
+`/sl` changes nothing itself: it runs the statusline script's `--json` and `--set`, so the
+names, the checks and the file stay the script's. The script is the one the `statusLine`
+setting runs (in this folder, the working copy), else `~/.claude/statusline.sh`;
+`STATUSLINE_SCRIPT` names another.
+
+To install it, at the prompt of a terminal session (the repository is private, so git
+needs a credential for github.com):
+
+```text
+/plugin install statusline-levels --marketplace Machai-Kydoimos/claude-statusline
+```
+
+To develop it: `claude plugin validate mod` checks the manifest and type-checks the module,
+`claude plugin test mod` runs its tests (`mod/tests/`) against Claude Code's own test kit,
+and `claude --plugin-dir mod` starts a session with this folder's copy loaded, reloaded on
+every save.
 
 ## Agent rows
 
@@ -169,7 +210,9 @@ nothing; it comes from the dev group's `shellcheck-py`, so local runs and CI use
 version. Known defects are strict xfails, so each marker has to come off with its fix.
 
 CI (`.github/workflows/ci.yml`) runs the same `uv run pytest` on every push to `main` and
-every pull request, on the runner's own bash, jq and awk.
+every pull request, on the runner's own bash, jq and awk. The mod's tests need Claude Code
+itself, which the runner lacks: run `claude plugin test mod` and `claude plugin validate .`
+before pushing a change to `mod/`.
 
 Dependabot (`.github/dependabot.yml`) proposes updates to the pinned actions and to `uv.lock`
 every Monday morning, one PR per update, each tested by CI. Dependabot alerts and security
