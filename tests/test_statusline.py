@@ -7,9 +7,11 @@ failure, and the marker has to come off with the fix.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.parse
 
@@ -285,6 +287,30 @@ def test_a_young_session_sums_from_its_start(runtime_dir, loki):
     assert not session_file(runtime_dir, payload).parent.exists()   # nothing kept, no job
 
 
+def birth_time_recorded(path) -> bool:
+    """Whether the filesystem keeps a file's birth time: macOS's does; Linux's may not."""
+    if sys.platform == "darwin":
+        return True
+    out = subprocess.run(["stat", "-c", "%W", str(path)], capture_output=True,
+                         text=True).stdout.strip()
+    return out.isdigit() and int(out) > 0
+
+
+def test_a_session_starts_when_its_transcript_was_made(runtime_dir, loki):
+    """Without STATUSLINE_SESSION_START, the start is the transcript's birth time: GNU
+    stat's on Linux, /usr/bin/stat's on macOS. Unread, it would be a week back."""
+    transcript = runtime_dir / "transcript.jsonl"
+    transcript.write_text("{}\n")
+    if not birth_time_recorded(transcript):
+        pytest.skip("this filesystem records no birth time")
+    payload = load("live-2.1.353.json")
+    payload["transcript_path"] = str(transcript)
+    loki.results = with_session(payload, payload["cost"]["total_cost_usd"])
+    render(payload, columns=400, runtime_dir=runtime_dir, loki_url=loki.url)
+    [(rng, off)] = sums(loki)["session"]
+    assert 60 <= rng <= 90 and off == 0              # made just now, plus a minute's margin
+
+
 def test_an_old_session_asks_loki_only_since_its_boundary(runtime_dir, loki):
     payload = load("live-2.1.353.json")
     cost = payload["cost"]["total_cost_usd"]
@@ -392,6 +418,55 @@ def test_subagent_rows(runtime_dir):
                      "1m05s", "│ Fetching the statusline docs"]:
         assert expected in first, (expected, first)
     assert second == "agent · completed"
+
+
+def update_notice(runtime_dir, text: str, age: float = 0):
+    """The update checker's notice file, last written `age` seconds ago."""
+    path = runtime_dir / "cache" / "otel-lgtm-updates" / "notice"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    os.utime(path, (time.time() - age,) * 2)
+
+
+def test_an_update_notice_shows_at_the_end_of_line_4(runtime_dir):
+    update_notice(runtime_dir, "security|otel-lgtm 0.45 fixes CVE-2026-1234|details\n")
+    line4 = visible(render(load("live-2.1.353.json"), columns=400,
+                           runtime_dir=runtime_dir).stdout.splitlines()[3])
+    assert line4.endswith("⚠ otel-lgtm 0.45 fixes CVE-2026-1234"), line4
+
+
+def test_an_update_check_older_than_three_days_says_it_is_stale(runtime_dir):
+    """The notice file's mtime is the last good check, read by file_time on either OS."""
+    update_notice(runtime_dir, "info|otel-lgtm 0.45 is out|details\n", age=4 * DAY + 60)
+    line4 = visible(render(load("live-2.1.353.json"), columns=400,
+                           runtime_dir=runtime_dir).stdout.splitlines()[3])
+    assert line4.endswith("update check stale (4d)") and "0.45 is out" not in line4, line4
+
+
+def bash_before_5() -> str | None:
+    """/bin/bash when it predates 5, as macOS's 3.2 does; None where it is newer."""
+    try:
+        major = subprocess.run(["/bin/bash", "-c", "echo ${BASH_VERSINFO[0]}"],
+                               capture_output=True, text=True, timeout=10).stdout.strip()
+    except OSError:
+        return None
+    return "/bin/bash" if major.isdigit() and int(major) < 5 else None
+
+
+@pytest.mark.skipif(bash_before_5() is None, reason="/bin/bash is 5 or later (macOS has 3.2)")
+def test_a_bash_before_5_shows_how_to_get_one():
+    """macOS's own bash runs the script when nothing newer comes first on the PATH. The
+    status line then says what to install; /sl, which runs --json, gets it on stderr."""
+    old = bash_before_5()
+    stdin = json.dumps(load("live-2.1.353.json"))
+    shown = subprocess.run([old, str(STATUSLINE)], input=stdin, capture_output=True,
+                           text=True, timeout=20)
+    assert shown.returncode == 0 and shown.stdout.startswith(
+        "claude-statusline needs bash 5 or later"), shown
+    listed = subprocess.run([old, str(STATUSLINE), "--json"], capture_output=True, text=True,
+                            timeout=20)
+    assert listed.returncode == 1 and listed.stdout == ""
+    assert "brew install bash" in listed.stderr
 
 
 def test_shellcheck_reports_nothing():

@@ -60,3 +60,36 @@ jobs:
       # the scripts still run on the container's bash, jq and awk.
       - run: uv sync --locked
       - run: uv run pytest -v
+
+  macos:
+    # Claude Code's most common desktop. macOS ships bash 3.2, so its users install bash 5
+    # with Homebrew, as this job does; the rest stays the system's own: BSD stat, awk,
+    # sort, paste and mktemp, and no flock or setsid. No Homebrew update first: slow, and
+    # not what is being tested.
+    name: macOS (Homebrew bash, BSD tools)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: bash 5 from Homebrew, ahead of /bin/bash
+        run: |
+          brew list --versions bash > /dev/null || brew install bash
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+      - name: Tool versions
+        run: |
+          echo "macOS $(sw_vers -productVersion)"
+          bash --version | head -1
+          /bin/bash --version | head -1
+          for t in jq awk stat sort paste mktemp flock setsid; do
+            echo "$t: $(command -v "$t" || echo none)"
+          done
+          jq --version
+          /usr/bin/jq --version 2> /dev/null || echo "no /usr/bin/jq"
+          echo "C.UTF-8: $(locale -a | grep -i -x -c 'c\.utf-\{0,1\}8') of $(locale -a | wc -l | tr -d ' ') locales"
+          locale
+      - run: uv sync --locked
+      - run: uv run pytest -v

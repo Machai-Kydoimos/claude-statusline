@@ -56,9 +56,14 @@ name.
 ### CI and Dependabot
 
 CI (`.github/workflows/ci.yml`) runs `uv run pytest` on every push to `main` and every pull
-request, twice: on the runner's own bash, jq and awk, and in a Debian 12 container, whose
-bash 5.2, jq 1.6 and mawk are the oldest versions the README names. Keep the scripts to what
-those accept: jq 1.6, for one, takes no jq keyword as a variable name (`$label`). The mod's
+request, three times: on the runner's own bash, jq and awk; in a Debian 12 container, whose
+bash 5.2, jq 1.6 and mawk are the oldest versions the README names; and on macOS, with
+Homebrew's bash and the system's BSD `awk`, `stat`, `sort`, `paste` and `mktemp`, and no
+`flock` or `setsid`. Keep the scripts to what all three accept: jq 1.6, for one, takes no
+jq keyword as a variable name (`$label`), BSD `stat` has no `-c`, and BSD `paste` wants
+`-` for its stdin. Where macOS's `/bin/bash` is 3.2, a test runs the script with it, to
+check that it shows the hint to install bash 5. The `main` ruleset requires checks by
+their job names, so renaming a job means changing the ruleset too. The mod's
 tests need Claude Code itself, which the runner lacks: run `claude plugin test mod` and
 `claude plugin validate .` before pushing a change to `mod/`.
 

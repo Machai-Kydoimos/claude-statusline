@@ -33,12 +33,28 @@
 #
 # `shellcheck statusline.sh` reports nothing, and should keep reporting nothing.
 
+# bash 5 or later, which macOS does not ship (its bash is 3.2). This runs before
+# anything newer is parsed, and says so where it will be read: in the status line,
+# or on stderr for the options below, which /sl shows.
+if [ "${BASH_VERSINFO[0]:-0}" -lt 5 ]; then
+  need="claude-statusline needs bash 5 or later, not ${BASH_VERSION%%(*} (on macOS: brew install bash)"
+  if [ -z "${1:-}" ]; then printf '%s\n' "$need"; exit 0; fi
+  printf '%s\n' "$need" >&2; exit 1
+fi
+
 # ${#s} must count CHARACTERS (UTF-8 ctype) for the width logic, while printf/awk
 # must keep a "." decimal point. LC_ALL=C would give bytes, so set the two apart.
+# The ctype is the first UTF-8 one that works, of the caller's own, C.UTF-8, the
+# caller's LANG, en_US.UTF-8 and UTF-8: not every system has C.UTF-8 (macOS 26 does),
+# and bash warns on stderr of a locale it lacks, which the braces keep quiet.
 unset LC_ALL
 export LC_NUMERIC=C
-export LC_CTYPE="${LC_CTYPE:-C.UTF-8}"
-case "$LC_CTYPE" in *[Uu][Tt][Ff]*) ;; *) export LC_CTYPE=C.UTF-8 ;; esac
+utf8_probe='é'
+for ctype in "${LC_CTYPE:-}" C.UTF-8 "${LANG:-}" en_US.UTF-8 UTF-8; do
+  case $ctype in *[Uu][Tt][Ff]*) ;; *) continue ;; esac
+  { export LC_CTYPE="$ctype"; } 2> /dev/null
+  [ "${#utf8_probe}" -eq 1 ] && break
+done
 
 # Background run, started by the session sum on line 4: sums one stretch of this
 # session's cost in Loki with a long timeout, and moves the session's closed sum (kept
@@ -46,8 +62,13 @@ case "$LC_CTYPE" in *[Uu][Tt][Ff]*) ;; *) export LC_CTYPE=C.UTF-8 ;; esac
 # evaluate it at, the new boundary, and the sum so far in micro-dollars.
 if [ "${1:-}" = --advance-session ]; then
   f=$2 url=$3 q=$4 at=$5 t=$6 s=$7
-  exec 9> "$f.lock" || exit 0
-  flock -n 9 || exit 0
+  # One run at a time. Without flock(1), as on macOS, two runs can overlap: both start
+  # from the same boundary and sum, so the one that lands last still leaves a matching
+  # pair, and the five-minute throttle keeps that rare.
+  if command -v flock > /dev/null; then
+    exec 9> "$f.lock" || exit 0
+    flock -n 9 || exit 0
+  fi
   r=$(curl -s -m 30 --get "$url" --data-urlencode "query=$q" --data-urlencode "time=$at") || exit 0
   u=$(jq -r 'if .status == "success" then [.data.result[] | select(.metric.w == "session_closed")
              | .value[1] | tonumber] | (add // 0) * 1000000 | round else empty end' <<< "$r" 2>/dev/null)
@@ -234,7 +255,7 @@ cli_header() {
     "$layout" "${LOKI_URL:-none}"
   if [ "$SHOW_N" -gt 0 ]; then
     for k in "${!SHOW[@]}"; do keys+="${k}=${SHOW[$k]}"$'\n'; done
-    printf 'show    %s\n' "$(sort <<< "${keys%$'\n'}" | paste -sd ' ')"
+    printf 'show    %s\n' "$(LC_ALL=C sort <<< "${keys%$'\n'}" | paste -sd ' ' -)"
   fi
 }
 cli_list() {
@@ -623,13 +644,26 @@ cfg_load
 now=${STATUSLINE_NOW:-$EPOCHSECONDS}       # STATUSLINE_NOW (epoch seconds): a fixed clock, for tests
 [[ $now =~ ^[0-9]+$ ]] || now=$EPOCHSECONDS
 
+# A file's birth or modification time in epoch seconds, by one stat process: GNU
+# stat's -c on Linux; on macOS and the BSDs, the system's own stat by its path. Not
+# one after the other: GNU stat takes BSD's -f for its file-system mode, and prints
+# from that even as it fails, and a GNU stat may come first on a Mac's PATH.
+file_time() {   # <birth|mtime> <file>
+  local gnu=W bsd=B
+  if [ "$1" = mtime ]; then gnu=Y bsd=m; fi
+  case $OSTYPE in
+    darwin* | *bsd*) /usr/bin/stat -f "%$bsd" "$2" 2> /dev/null ;;
+    *)               stat -c "%$gnu" "$2" 2> /dev/null ;;
+  esac
+}
+
 # Session start: the transcript's birth time. No transcript yet means a new session; a
 # filesystem that records no birth time gets a week back. STATUSLINE_SESSION_START
 # overrides it, for tests. Line 2's link and line 4's session sum reach back to it.
 born=${STATUSLINE_SESSION_START:-}
 if [[ ! $born =~ ^[1-9][0-9]*$ ]]; then
   if [ -n "$transcript" ] && [ -e "$transcript" ]; then
-    born=$(stat -c %W "$transcript" 2>/dev/null)
+    born=$(file_time birth "$transcript")
     [[ $born =~ ^[1-9][0-9]*$ ]] || born=$(( now - 604800 ))
   else
     born=$(( now - 60 ))
@@ -1064,9 +1098,17 @@ sess_advance() {
   [[ $tried =~ ^[0-9]+$ ]] && [ $(( now - tried )) -lt 300 ] && return 0  # once per 5 min
   mkdir -p "$sess_dir" || return 0
   printf '%s\n' "$now" > "$sess_file.try" || return 0
-  setsid -f bash "${BASH_SOURCE[0]}" --advance-session "$sess_file" "$LOKI_URL" \
-    "$(loki_sum session_closed " | session_id=\"$session_id\"" $(( t_new - sess_T )) "" 3600)" \
-    "$now" "$t_new" "$sess_S" < /dev/null > /dev/null 2>&1
+  # With this bash, which on a Mac need not be the first on PATH, and in a session of
+  # its own, so that whatever ends the status line does not end it too. macOS has no
+  # setsid(1): there, it is a background job of a subshell that exits at once.
+  local adv_args=("$BASH" "${BASH_SOURCE[0]}" --advance-session "$sess_file" "$LOKI_URL"
+    "$(loki_sum session_closed " | session_id=\"$session_id\"" $(( t_new - sess_T )) "" 3600)"
+    "$now" "$t_new" "$sess_S")
+  if command -v setsid > /dev/null; then
+    setsid -f "${adv_args[@]}" < /dev/null > /dev/null 2>&1
+  else
+    ("${adv_args[@]}" < /dev/null > /dev/null 2>&1 &)
+  fi
 }
 if [[ $session_id =~ ^[0-9a-f-]+$ ]] &&
    { want prompt || want hour || want today || want 5h.spend || want 7d.spend; }; then
@@ -1282,7 +1324,9 @@ fi
 # fix no otel-lgtm release bundles yet) are tier 0 so they survive trimming.
 UPD_NOTICE="${XDG_CACHE_HOME:-$HOME/.cache}/otel-lgtm-updates/notice"
 if [ -f "$UPD_NOTICE" ]; then
-  upd_age=$(( now - $(stat -c %Y "$UPD_NOTICE" 2>/dev/null || echo 0) ))
+  upd_mtime=$(file_time mtime "$UPD_NOTICE")
+  [[ $upd_mtime =~ ^[0-9]+$ ]] || upd_mtime=0
+  upd_age=$(( now - upd_mtime ))
   IFS='|' read -r upd_level upd_text _ < "$UPD_NOTICE" || true
   upd_text=${upd_text//[[:cntrl:]]/}         # no control characters to the terminal
   if [ "$upd_age" -gt 259200 ]; then
