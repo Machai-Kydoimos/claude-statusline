@@ -394,6 +394,32 @@ def test_subagent_rows(runtime_dir):
     assert second == "agent · completed"
 
 
+def bash_before_5() -> str | None:
+    """/bin/bash when it predates 5, as macOS's 3.2 does; None where it is newer."""
+    try:
+        major = subprocess.run(["/bin/bash", "-c", "echo ${BASH_VERSINFO[0]}"],
+                               capture_output=True, text=True, timeout=10).stdout.strip()
+    except OSError:
+        return None
+    return "/bin/bash" if major.isdigit() and int(major) < 5 else None
+
+
+@pytest.mark.skipif(bash_before_5() is None, reason="/bin/bash is 5 or later (macOS has 3.2)")
+def test_a_bash_before_5_shows_how_to_get_one():
+    """macOS's own bash runs the script when nothing newer comes first on the PATH. The
+    status line then says what to install; /sl, which runs --json, gets it on stderr."""
+    old = bash_before_5()
+    stdin = json.dumps(load("live-2.1.353.json"))
+    shown = subprocess.run([old, str(STATUSLINE)], input=stdin, capture_output=True,
+                           text=True, timeout=20)
+    assert shown.returncode == 0 and shown.stdout.startswith(
+        "claude-statusline needs bash 5 or later"), shown
+    listed = subprocess.run([old, str(STATUSLINE), "--json"], capture_output=True, text=True,
+                            timeout=20)
+    assert listed.returncode == 1 and listed.stdout == ""
+    assert "brew install bash" in listed.stderr
+
+
 def test_shellcheck_reports_nothing():
     """ShellCheck comes from the dev group (shellcheck-py), so a missing one fails rather
     than skips: CI must not pass by not looking."""

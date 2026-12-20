@@ -63,11 +63,13 @@ this prompt and the 5-hour spend go too](docs/widths.svg)
 
 ### Requirements
 
-- Linux, with bash 5 or later, jq 1.6 or later, git, awk, GNU coreutils and util-linux,
-  plus curl for Loki. CI runs the tests on the latest Ubuntu (bash 5.3, jq 1.8, GNU awk)
-  and on Debian 12 (bash 5.2, jq 1.6, mawk); the scripts are developed on Fedora 43.
-- macOS is untested: its bash is 3.2, and the scripts use GNU `stat` and util-linux's
-  `flock` and `setsid`.
+- bash 5 or later, jq 1.6 or later, git and awk, plus curl for Loki.
+- Linux or macOS. CI runs the tests on the latest Ubuntu (bash 5.3, jq 1.8, GNU awk), on
+  Debian 12 (bash 5.2, jq 1.6, mawk), and on macOS 26 with Homebrew's bash and the
+  system's own BSD tools; the scripts are developed on Fedora 43.
+- On macOS, `brew install bash`. The system's bash is 3.2, so a status line run by it
+  shows only a hint to install a newer one. macOS 26 includes jq; an older one may need
+  `brew install jq`.
 - Python and [uv](https://docs.astral.sh/uv/), only to run the tests.
 
 ### The status line
@@ -98,6 +100,11 @@ else is needed. Then point Claude Code at the script in `~/.claude/settings.json
 idle; without it, Claude Code reruns it only as the conversation moves.
 `hideVimModeIndicator` hides Claude Code's own `-- INSERT --`, since line 2 shows the vim
 mode. Open sessions pick up the change by themselves.
+
+On macOS, `bash` in that command is Homebrew's when Homebrew's `bin` comes before `/bin`
+on Claude Code's PATH, as `brew shellenv` arranges in a terminal. If the status line shows
+the hint instead, name Homebrew's bash: `"command": "/opt/homebrew/bin/bash
+~/.claude/statusline.sh"` (`/usr/local/bin/bash` on an Intel Mac).
 
 ### Adding `/sl`
 
@@ -229,7 +236,8 @@ one suggested.
 `/sl` changes nothing itself: it runs the status line script's `--json` and `--set`, so
 the names, the checks and the file stay the script's. The script is the one the
 `statusLine` setting runs, else `~/.claude/statusline.sh`; `STATUSLINE_SCRIPT` names
-another.
+another. It runs that script with the first `bash` on Claude Code's PATH, so on macOS it
+needs Homebrew's `bin` on that PATH, even where the setting names Homebrew's bash.
 
 ## Agent panel rows
 
