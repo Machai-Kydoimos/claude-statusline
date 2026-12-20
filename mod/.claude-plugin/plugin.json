@@ -2,5 +2,15 @@
   "name": "statusline-levels",
   "version": "0.1.0",
   "description": "/sl: choose how much the claude-statusline status line shows, with an arrow-key picker or arguments",
-  "author": { "name": "Machai-Kydoimos" }
+  "author": {
+    "name": "Machai-Kydoimos"
+  },
+  "homepage": "https://github.com/Machai-Kydoimos/claude-statusline#the-sl-command",
+  "repository": "https://github.com/Machai-Kydoimos/claude-statusline",
+  "license": "MIT",
+  "keywords": [
+    "statusline",
+    "status-line",
+    "configuration"
+  ]
 }

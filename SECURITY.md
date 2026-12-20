@@ -1,0 +1,42 @@
+# Security
+
+## Reporting
+
+Use GitHub's **private vulnerability reporting**: the *Report a vulnerability* button on
+this repository's [Security
+tab](https://github.com/Machai-Kydoimos/claude-statusline/security/advisories/new). Do not
+open a public issue for anything with a security dimension.
+
+## What runs, and what it reaches
+
+A status line runs often and unattended: every render, every 10 seconds with
+`refreshInterval: 10`, in every session. So this is what the scripts do with what they
+are given.
+
+- **`git status` in Claude's working directory.** The status line runs it to show the
+  branch, as Claude Code itself runs git there. A repository's own git configuration can
+  make `git status` run programs (`core.fsmonitor`, a clean filter), so a repository you do
+  not trust is as risky here as anywhere else git runs.
+- **What reaches the shell and the terminal.** Every value from Claude Code's payload and
+  from the config file reaches the shell only as an `@sh`-quoted string, and has its
+  control characters stripped first, since it ends up printed to the terminal: a session
+  name or an agent's label cannot add terminal escapes of its own (and git allows no
+  control characters in a branch name). A repository
+  gets a link only when its host and path match a strict pattern, and a Loki URL is used
+  only when it is an http(s) URL without spaces.
+- **The network.** Nothing, unless the config names a Loki. Then that URL alone: at most
+  one query a render, and none when nothing shown needs a sum, plus a background query, at
+  most every five minutes, that keeps a long session's sum current. The queries carry the
+  session's ID.
+- **otel-lgtm.** Its Grafana lets anyone in as an admin, with no login, so publish its
+  ports on 127.0.0.1 only, as the README's command does.
+- **`tools/install.sh`** writes the two scripts, and the backups of the copies they
+  replace, into `~/.claude/` (or `$CLAUDE_CONFIG_DIR`). It reads `settings.json` and never
+  writes it.
+- **The `/sl` mod** runs the status line script with `--json` and `--set`, through Claude
+  Code's process API, and `--set` writes only the config file. It reads the `statusLine`
+  setting to find the script. When it is installed, Claude Code warns that a hook "may
+  approve or rewrite every tool call": that is its warning for a module it cannot analyze.
+  `claude plugin validate mod` reads the module and lists what it hooks: `session.start`,
+  `command.run` for `/sl`, and `ui.render` for question dialogs, of which it changes only
+  the one `/sl` opens. It hooks no tool call.
