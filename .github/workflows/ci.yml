@@ -12,8 +12,7 @@ jobs:
   test:
     name: ShellCheck and tests
     runs-on: ubuntu-latest
-    # A private repository's minutes are counted; a run takes about a minute, so a hung
-    # one should not take more than this.
+    # A run takes about a minute, so a hung one should not take more than this.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,5 +29,34 @@ jobs:
           git --version
       # pytest, wcwidth and ShellCheck (shellcheck-py) come from uv.lock, so this runs
       # the versions a local `uv run pytest` does.
+      - run: uv sync --locked
+      - run: uv run pytest -v
+
+  oldest:
+    # The oldest tools the README names: Debian 12's bash 5.2, jq 1.6 and mawk. jq 1.6
+    # takes no jq keyword as a variable name, as jq 1.7 does ($label broke the agent rows
+    # there), and mawk lacks gawk's extensions, so either slips past the job above. The
+    # image is a tag: Debian 12 keeps these versions through its point releases.
+    name: Debian 12 (bash 5.2, jq 1.6, mawk)
+    runs-on: ubuntu-latest
+    container: debian:12
+    timeout-minutes: 10
+    steps:
+      # git before checkout, which otherwise fetches the tree without a repository
+      - name: Install Debian's own tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates curl git jq
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Tool versions
+        run: |
+          bash --version | head -1
+          jq --version
+          readlink -f "$(command -v awk)"
+          curl --version | head -1
+          git --version
+      # Debian 12's Python is 3.11, so uv fetches the 3.12 that pyproject.toml asks for;
+      # the scripts still run on the container's bash, jq and awk.
       - run: uv sync --locked
       - run: uv run pytest -v

@@ -46,7 +46,7 @@ exec jq -c '
   | (if ($s | length) >= 2 then ($s[-1] - $s[0]) / ((($s | length) - 1) * 5) else 0 end) as $rate
   | (if .startTime then ($now - .startTime) / 1000 else null end) as $el
   | ((.status // "") | clean) as $status
-  | ((.label // .description // "") | clean) as $label
+  | ((.label // .description // "") | clean) as $doing
   | ([ {v: $name, r: ansi(1; $name)} ]
      + (if $model == null then [] else
           [{v: ($model + (if $effort == "" then "" else " " + $effort end)),
@@ -67,9 +67,9 @@ exec jq -c '
   | ($parts | map(.v) | join(" · ")) as $pv
   | ($parts | map(.r) | join(" " + ansi(2; "·") + " ")) as $pr
   | (if $cols > 0 then $cols - ($pv | length) - 3 else 1000 end) as $room
-  | (if $label == "" or $room < 8 then ""
-     elif ($label | length) <= $room then $label
-     else $label[0:($room - 1)] + "…" end) as $lab
+  | (if $doing == "" or $room < 8 then ""
+     elif ($doing | length) <= $room then $doing
+     else $doing[0:($room - 1)] + "…" end) as $lab
   | {id: (.id | tostring),
      content: ($pr + (if $lab == "" then "" else " " + ansi(2; "│") + " " + $lab end))}
 '
