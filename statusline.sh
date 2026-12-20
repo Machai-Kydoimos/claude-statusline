@@ -644,13 +644,26 @@ cfg_load
 now=${STATUSLINE_NOW:-$EPOCHSECONDS}       # STATUSLINE_NOW (epoch seconds): a fixed clock, for tests
 [[ $now =~ ^[0-9]+$ ]] || now=$EPOCHSECONDS
 
+# A file's birth or modification time in epoch seconds, by one stat process: GNU
+# stat's -c on Linux; on macOS and the BSDs, the system's own stat by its path. Not
+# one after the other: GNU stat takes BSD's -f for its file-system mode, and prints
+# from that even as it fails, and a GNU stat may come first on a Mac's PATH.
+file_time() {   # <birth|mtime> <file>
+  local gnu=W bsd=B
+  if [ "$1" = mtime ]; then gnu=Y bsd=m; fi
+  case $OSTYPE in
+    darwin* | *bsd*) /usr/bin/stat -f "%$bsd" "$2" 2> /dev/null ;;
+    *)               stat -c "%$gnu" "$2" 2> /dev/null ;;
+  esac
+}
+
 # Session start: the transcript's birth time. No transcript yet means a new session; a
 # filesystem that records no birth time gets a week back. STATUSLINE_SESSION_START
 # overrides it, for tests. Line 2's link and line 4's session sum reach back to it.
 born=${STATUSLINE_SESSION_START:-}
 if [[ ! $born =~ ^[1-9][0-9]*$ ]]; then
   if [ -n "$transcript" ] && [ -e "$transcript" ]; then
-    born=$(stat -c %W "$transcript" 2>/dev/null || stat -f %B "$transcript" 2>/dev/null)
+    born=$(file_time birth "$transcript")
     [[ $born =~ ^[1-9][0-9]*$ ]] || born=$(( now - 604800 ))
   else
     born=$(( now - 60 ))
@@ -1311,8 +1324,9 @@ fi
 # fix no otel-lgtm release bundles yet) are tier 0 so they survive trimming.
 UPD_NOTICE="${XDG_CACHE_HOME:-$HOME/.cache}/otel-lgtm-updates/notice"
 if [ -f "$UPD_NOTICE" ]; then
-  upd_age=$(( now - $(stat -c %Y "$UPD_NOTICE" 2>/dev/null || stat -f %m "$UPD_NOTICE" 2>/dev/null ||
-                      echo 0) ))
+  upd_mtime=$(file_time mtime "$UPD_NOTICE")
+  [[ $upd_mtime =~ ^[0-9]+$ ]] || upd_mtime=0
+  upd_age=$(( now - upd_mtime ))
   IFS='|' read -r upd_level upd_text _ < "$UPD_NOTICE" || true
   upd_text=${upd_text//[[:cntrl:]]/}         # no control characters to the terminal
   if [ "$upd_age" -gt 259200 ]; then
