@@ -56,6 +56,11 @@ if ! printf '%s' '{"columns":100,"tasks":[{"id":"a","name":"check","status":"run
   echo "install.sh: subagent-statusline.sh failed its check" >&2; exit 1
 fi
 
+# A Claude Code that has never run, or a CLAUDE_CONFIG_DIR not made yet, has no folder
+if [ ! -d "$dest" ]; then
+  if [ "$dry" -eq 1 ]; then echo "would create $dest"; else mkdir -p "$dest"; fi
+fi
+
 stamp=$(date +%F)
 for f in "${files[@]}"; do
   target=$dest/$f
