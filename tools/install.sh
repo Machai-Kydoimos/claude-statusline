@@ -36,12 +36,14 @@ fi
 rev=$(git rev-parse --short HEAD)${dirty:+ + uncommitted changes}
 
 # A broken status line blanks every session at once, so check first: the syntax, then
-# one render of each payload fixture with scratch state and no Loki.
+# one render of each payload fixture with scratch state, the default config (not the
+# real one, nor a STATUSLINE_LEVEL from this shell) and an unreachable Loki.
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 for f in "${files[@]}"; do bash -n "$f"; done
 for p in tests/payloads/*.json; do
   if ! out=$(jq .payload "$p" | COLUMNS=120 XDG_RUNTIME_DIR="$scratch" XDG_STATE_HOME="$scratch" \
+             STATUSLINE_CONFIG="$scratch/none.json" STATUSLINE_LEVEL="" \
              STATUSLINE_LOKI_URL=http://127.0.0.1:1/unreachable bash statusline.sh); then
     echo "install.sh: statusline.sh failed on $p" >&2; exit 1
   fi
@@ -77,6 +79,15 @@ for f in "${files[@]}"; do
   mv -f "$tmp" "$target"
   echo "$f: installed $rev${backup:+, old one kept as ${backup##*/}}"
 done
+
+# Every render reads the config file; say if there is none, or if it has problems (a
+# render shows them too, at the start of line 1)
+cfg=${STATUSLINE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-statusline/config.json}
+if [ ! -f "$cfg" ]; then
+  echo "note: no $cfg, so every default: level full, and no Loki figures (see the README)" >&2
+elif ! listing=$(bash statusline.sh --list 2>&1); then
+  printf 'note: %s: %s\n' "$cfg" "$(sed -n 's/^problems: //p' <<< "$listing")" >&2
+fi
 
 # The settings point Claude Code at the installed copies; say so if they no longer match
 if ! cmp -s <(jq -S '{statusLine, subagentStatusLine}' "$dest/settings.json" 2>/dev/null) \

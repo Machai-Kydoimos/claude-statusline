@@ -2,11 +2,12 @@
 
 A dense, four-line status line for [Claude Code](https://code.claude.com/docs/en/statusline),
 plus custom rows for its agent panel. Bash and jq; line 4 reads Claude Code's own
-per-request cost from a local Loki.
+per-request cost from a local Loki. How much shows is configurable, from one line of
+essentials to everything (see Configuration).
 
 | File | Run by Claude Code as |
 | --- | --- |
-| `statusline.sh` | the `statusLine` command: reads the session JSON on stdin, prints four lines |
+| `statusline.sh` | the `statusLine` command: reads the session JSON on stdin, prints up to four lines |
 | `subagent-statusline.sh` | the `subagentStatusLine` command (deprecated, see below): one `{"id","content"}` JSON line per agent-panel row |
 | `settings-fragment.json` | the two settings keys as they stand in `~/.claude/settings.json` |
 
@@ -34,6 +35,49 @@ Each segment has a tier (0 essential, 1 useful, 2 extra, 3 redundant). Claude Co
 wider than `COLUMNS` − 4 with `…` (measured on 2.1.351 and 2.1.353), so a line that would be
 wider drops its least valuable segment first instead.
 
+## Configuration
+
+What shows is set in `~/.config/claude-statusline/config.json` (or the file named by
+`STATUSLINE_CONFIG`). Every key is optional; with no file, everything above shows, except
+line 4's Loki figures:
+
+```json
+{
+  "level": "standard",
+  "layout": "compact",
+  "show": { "money": false, "version": true, "5h.allowance": true },
+  "loki": "http://127.0.0.1:3000/api/datasources/proxy/uid/loki/loki/api/v1/query"
+}
+```
+
+| Key | Values |
+| --- | --- |
+| `level` | `lean` shows tier 0, `standard` tiers 0–1, `full` every tier (the default). `minimal` is `lean` without the where line and today. |
+| `layout` | `lines`, one per question, or `compact`: the lines packed into as few as fit, with `┃` between them. `lean` and `minimal` are compact unless this says otherwise. |
+| `show` | `true` or `false` for a name, whatever the level: a line (`where`, `session`, `usage`, `account`), a group (`money`: every dollar figure; `limits`: the 5-hour, 7-day and spend limits), a segment (`cache`), or a segment's detail (`5h.spend`). |
+| `loki` | the Loki query endpoint that line 4 sums. Without it, those figures are left out. Through Grafana's datasource proxy, line 2's session ID also links to that Grafana. |
+
+A segment's own key decides first, then its parent's (`5h` for `5h.spend`), then its
+line's and groups' (where `false` wins), then the level. A detail never shows without its
+segment. A mistake in the file (bad JSON, a misspelled name) shows as a warning at the
+start of line 1, with the defaults in force, never as a blank status line. Only the Loki
+sums that something shown needs are asked for; with none, no request is made.
+
+| Line | lean | standard adds | full adds |
+| --- | --- | --- | --- |
+| `where` | `dir` `git` | `worktree` `pr` | `dir.project` `dir.added` `repo` |
+| `session` | `vim` `model` `agent` | `name` `remote` `version` | `id` `style` |
+| `usage` | `context`; `cache` when cold, `cost` without rate limits | `cost` `cache` | `context.growth` `context.share` `cache.history` `diff` `duration` |
+| `account` | `telemetry` `5h` `5h.out` `today` `7d` `7d.out` `spend` `errors`; `notice` for a security or pending fix | `prompt` `5h.spend` `today.parts` `7d.spend`; `notice` when the check is stale | `prompt.parts` `hour` `5h.allowance` `7d.allowance` `notice` |
+
+Without rate limits in the payload (API billing), the session cost counts as essential.
+
+```sh
+statusline.sh --list                          # every name, the level that shows it, and whether it shows now
+statusline.sh --set level=lean cache=false    # write the file; name= removes a key
+STATUSLINE_LEVEL=lean claude                  # one session's level, over the file's
+```
+
 ## Agent rows
 
 `subagent-statusline.sh` draws each row of the agent panel: name · model and effort · tokens
@@ -55,8 +99,9 @@ tools/install.sh      # install
 ```
 
 The script installs only committed versions (`-f` overrides that), and first checks the
-syntax and renders every payload fixture, since a broken status line blanks every session at
-once. It keeps each file it replaces as `<name>.bak-<date>` and renames the new copy into
+syntax and renders every payload fixture with the default config, since a broken status line
+blanks every session at once. Afterwards it says if the config file is missing or has
+problems. It keeps each file it replaces as `<name>.bak-<date>` and renames the new copy into
 place rather than overwriting the old one, because bash reads a script while running it, and
 every session runs this one every 10 s. It also says if `~/.claude/settings.json` no longer
 matches `settings-fragment.json`.
@@ -71,10 +116,11 @@ version. Claude Code picks up edits to the scripts at the next render, with no r
 
 - bash 5 (`$EPOCHSECONDS`, namerefs), jq (tested with 1.8.1), git, curl, awk, GNU coreutils
   (`stat -c`).
-- For line 4, the local otel-lgtm stack: Grafana on `127.0.0.1:3000`, which proxies Loki. Set
-  `STATUSLINE_LOKI_URL` to query a different endpoint; when it goes through a Grafana
-  datasource proxy, line 2's session ID links to that Grafana. Without Loki, line 4 says
-  `telemetry unreachable` and the other lines are unaffected.
+- For line 4's dollar figures and API errors, a Loki, named by the config's `loki`: here the
+  local otel-lgtm stack, whose Grafana on `127.0.0.1:3000` proxies Loki.
+  `STATUSLINE_LOKI_URL` overrides it, and set empty turns Loki off. Without one, line 4
+  shows the limits alone; with one that does not answer, it says `telemetry unreachable`,
+  and the other lines are unaffected.
 
 ## State files
 
@@ -96,9 +142,9 @@ is two hours back. Beside it, `.try` limits that to once every five minutes and 
 to one run at a time.
 
 Running the script by hand with an old payload writes that payload's `prompt_id` into the
-session's prompt file. Point `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` at a scratch directory
-when testing; `STATUSLINE_SESSION_START` (epoch seconds) stands in for the transcript's
-birth time.
+session's prompt file. Point `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` at a scratch directory,
+and `STATUSLINE_CONFIG` at a scratch file, when testing. `STATUSLINE_SESSION_START` (epoch
+seconds) stands in for the transcript's birth time, and `STATUSLINE_NOW` fixes the clock.
 
 ## History
 
@@ -109,12 +155,16 @@ time.
 ## Tests
 
 ```sh
-uv run pytest                                                  # all checks, ~25 s
+uv run pytest                                                  # all checks, ~50 s
 uv run python tests/statusline.py live-2.1.353.json --columns 120   # one render, with line widths
 ```
 
 The tests feed the payloads in `tests/payloads/` to the scripts. Each run gets its own
-`XDG_RUNTIME_DIR` and a fake Loki. ShellCheck checks every script and should keep reporting
+`XDG_RUNTIME_DIR`, config file and fake Loki, so the real config never reaches a test.
+`tests/golden.json` holds the full level's output, byte for byte, for every payload at five
+widths with Loki up and down, at a fixed clock; it was first recorded from the script as it
+stood before levels existed. After an intended change, rewrite it with
+`uv run python tests/goldens.py` and review the diff. ShellCheck checks every script and should keep reporting
 nothing; it comes from the dev group's `shellcheck-py`, so local runs and CI use the same
 version. Known defects are strict xfails, so each marker has to come off with its fix.
 
