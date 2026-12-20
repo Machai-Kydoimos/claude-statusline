@@ -89,8 +89,23 @@ elif ! listing=$(bash statusline.sh --list 2>&1); then
   printf 'note: %s: %s\n' "$cfg" "$(sed -n 's/^problems: //p' <<< "$listing")" >&2
 fi
 
-# The settings point Claude Code at the installed copies; say so if they no longer match
-if ! cmp -s <(jq -S '{statusLine, subagentStatusLine}' "$dest/settings.json" 2>/dev/null) \
-            <(jq -S . settings-fragment.json); then
-  echo "note: the statusLine settings in $dest/settings.json differ from settings-fragment.json" >&2
-fi
+# The settings point Claude Code at the installed copies. Compare each key with the
+# fragment, which writes the home folder as ~ (a path spelled out matches it too): say
+# how to start when there is no status line, and say so if one no longer matches. The
+# agent rows are optional, so only a subagentStatusLine that is set gets compared.
+settings=$dest/settings.json
+setting() {   # <file> <key>: the key's value, sorted, with ~/ for the home folder
+  jq -S --arg key "$2" --arg home "$HOME/" \
+     '.[$key] // empty | (.. | strings) |= (split($home) | join("~/"))' "$1" 2>/dev/null ||
+    true      # no file, or not JSON: no value, rather than an exit under set -e
+}
+for key in statusLine subagentStatusLine; do
+  have=$(setting "$settings" "$key")
+  if [ -z "$have" ]; then
+    if [ "$key" = statusLine ]; then
+      echo "note: Claude Code runs no status line yet: add the statusLine key in settings-fragment.json to $settings" >&2
+    fi
+  elif [ "$have" != "$(setting settings-fragment.json "$key")" ]; then
+    echo "note: the $key setting in $settings differs from settings-fragment.json" >&2
+  fi
+done
