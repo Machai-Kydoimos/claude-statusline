@@ -1,0 +1,17 @@
+[38;5;248m[48;5;236m❯ [38;5;231m/sl[39m
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk [0m[38;5;248m· [39mStatus line
+
+  How much should the status line show? It shows full now.
+  [38;5;153m❯ [38;5;248m1. [38;5;153mminimal[39m
+       [38;5;248mOne line: the model, the context, the rate limits and any warning.[39m
+[38;5;248m    2. [39mlean
+       [38;5;248mThe essentials of all four lines, packed into one or two.[39m
+[38;5;248m    3. [39mstandard
+       [38;5;248mAll four lines without the extras, about 100 columns wide.[39m
+[38;5;248m    4. [39mfull
+       [38;5;248mEverything, on all four lines. (now)[39m
+    [38;5;248m5. Type something else
+
+[39m  [38;5;248m↑/↓ to navigate · enter to select · esc to cancel[39m

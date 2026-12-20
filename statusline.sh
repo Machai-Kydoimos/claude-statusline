@@ -27,14 +27,9 @@
 # on its own, so its tier is never below its anchor's. The config's level shows the
 # tiers up to its own, and its "show" turns named segments on or off (Configuration).
 #
-# Source and history: the claude-statusline repository. Its tools/install.sh copies
+# Source and history: https://github.com/Machai-Kydoimos/claude-statusline, whose git
+# log goes back to the single-line version of June 2026. Its tools/install.sh copies
 # this file here and keeps the copy it replaces as statusline.sh.bak-<date>.
-# Previous versions: statusline.sh.bak-2026-06-11 (single-line),
-#                    statusline.sh.bak-2026-09-05 (3-line, pre-prompt_cache),
-#                    statusline.sh.bak-2026-09-23 (pre-update-notice),
-#                    statusline.sh.bak-2026-09-23-pre-loki (ccusage line 3, printf %b),
-#                    statusline.sh.bak-2026-10-10 (pre per-prompt and per-source costs),
-#                    statusline.sh.bak-2026-10-26 (pre context growth, pre ShellCheck-clean)
 #
 # `shellcheck statusline.sh` reports nothing, and should keep reporting nothing.
 
@@ -1280,7 +1275,7 @@ else
   fi
 fi
 
-# otel-lgtm update notice, from ~/.local/bin/otel-lgtm-update-check (daily timer).
+# otel-lgtm update notice, written by an update checker run daily (none ships here).
 # One line "<level>|<short>|<detail>", written only after a check that fully
 # succeeded, so its mtime is the last good check: past 3 days the checker has
 # stopped, and that must not read as "no updates". Security and pending (a CVE

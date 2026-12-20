@@ -1,0 +1,141 @@
+# Contributing
+
+This file is for changing the scripts: how to try a change, the tests and the checks CI
+runs, the state the script keeps, and how the fixtures and the README's pictures were made.
+The [README](README.md) is for using them.
+
+## Trying a change
+
+`.claude/settings.json` points the sessions started in this folder at the working copies,
+via `$CLAUDE_PROJECT_DIR`, so a change shows here at once while other sessions keep the
+installed version. Claude Code picks up edits to the scripts at the next render, with no
+restart.
+
+```sh
+tools/install.sh -n   # what would change, as a diff per file
+tools/install.sh      # install for every session
+```
+
+The installer installs only committed versions (`-f` overrides that), and first checks the
+syntax and renders every payload fixture with the default config, since a broken status
+line blanks every session at once. Afterwards it says if the config file is missing or has
+problems, and if `settings.json` runs no status line, or one other than
+`settings-fragment.json`'s (`~/` there matches the home folder spelled out). It keeps each
+file it replaces as `<name>.bak-<date>` and renames the new copy into place rather than
+overwriting the old one, because bash reads a script while running it, and every session
+runs this one every 10 s.
+
+## Tests
+
+```sh
+uv run pytest                                                       # all checks, ~50 s
+uv run python tests/statusline.py live-2.1.353.json --columns 120   # one render, with line widths
+```
+
+The tests feed the payloads in `tests/payloads/` to the scripts. Each run gets its own
+`XDG_RUNTIME_DIR`, config file and fake Loki, so the real config never reaches a test.
+`tests/golden.json` holds the full level's output, byte for byte, for every payload at five
+widths with Loki up and down, at a fixed clock; it was first recorded from the script as it
+stood before levels existed. After an intended change, rewrite it with
+`uv run python tests/goldens.py` and review the diff. ShellCheck checks every script and
+should keep reporting nothing; it comes from the dev group's `shellcheck-py`, so local runs
+and CI use the same version. Known defects are strict xfails, so each marker has to come
+off with its fix.
+
+| Payload | From |
+| --- | --- |
+| `live-2.1.353.json` | a live 2.1.353 session after a restart: under 200k tokens, `workspace.repo` present |
+| `live-2.1.351.json` | a live 2.1.351 session: prompt cache, rate limits, 1M window |
+| `startup-2.1.351.json` | a fresh 2.1.351 session before its first prompt: nulls and absences |
+| `docs-example.json` | the full example in the statusline docs: every documented field |
+
+The live payloads had their IDs and paths replaced before they were committed. Do the same
+with any payload you add: a capture holds your session ID, your paths and your project's
+name.
+
+### CI and Dependabot
+
+CI (`.github/workflows/ci.yml`) runs `uv run pytest` on every push to `main` and every pull
+request, twice: on the runner's own bash, jq and awk, and in a Debian 12 container, whose
+bash 5.2, jq 1.6 and mawk are the oldest versions the README names. Keep the scripts to what
+those accept: jq 1.6, for one, takes no jq keyword as a variable name (`$label`). The mod's
+tests need Claude Code itself, which the runner lacks: run `claude plugin test mod` and
+`claude plugin validate .` before pushing a change to `mod/`.
+
+Dependabot (`.github/dependabot.yml`) proposes updates to the pinned actions and to
+`uv.lock` every Monday morning, one PR per update, each tested by CI. Dependabot alerts and
+security updates are switched on for the repository, so a published vulnerability is
+reported, and fixed by PR, without waiting for Monday.
+
+## The `/sl` mod
+
+`mod/` holds `statusline-levels`, and `.claude-plugin/marketplace.json` makes the repository
+its marketplace. `claude plugin validate mod` checks the manifest and type-checks the
+module, `claude plugin test mod` runs its tests (`mod/tests/`) against Claude Code's own
+test kit, and `claude --plugin-dir mod` starts a session with this folder's copy loaded,
+reloaded on every save. A change reaches installed copies only with a new `version` in
+`mod/.claude-plugin/plugin.json`: `claude plugin update` compares versions.
+
+## The README's pictures
+
+```sh
+uv run tools/screenshots.py
+```
+
+redraws `docs/*.svg`. The status line's pictures come from `statusline.sh` itself, run on a
+made-up session (a scratch git repository, invented figures and a fake Loki, at a fixed
+clock), so they change only when its output does; review their diff like the goldens'.
+rich draws them; the script names it in its own header, so `uv run` fetches it apart from
+the project's locked dev group.
+
+`docs/sl-picker.svg` is drawn from `docs/sl-picker.ans`, a capture of Claude Code's own
+dialog. To capture it again after a change to the picker: in a tmux pane 104 columns wide,
+start `claude` in a scratch folder with `STATUSLINE_CONFIG` naming a scratch config whose
+level is `full`; type `/sl`; save the screen with `tmux capture-pane -e -p`; keep the lines
+from `❯ /sl` to the picker's last as `docs/sl-picker.ans`, and check that they hold nothing
+of yours; then rerun the script.
+
+## Capturing a payload
+
+To see what Claude Code sends, capture a render. From 2.1.351 the binary carries bytecode,
+so the payload builder can no longer be read from it. Create `.claude/settings.local.json`
+in this folder (it is gitignored, and overrides `.claude/settings.json`):
+
+```json
+{"statusLine": {"type": "command", "refreshInterval": 10,
+  "command": "bash \"$CLAUDE_PROJECT_DIR/tools/capture.sh\" /tmp/payloads \"$CLAUDE_PROJECT_DIR/statusline.sh\""}}
+```
+
+Claude Code applies it at once, to the sessions in this folder only. Each render saves its
+payload and still draws the working copy; leave out the last argument to draw the installed
+copy. Delete the file when done.
+
+## State files
+
+These are kept in `$XDG_RUNTIME_DIR`, which a reboot clears:
+
+| File | Holds |
+| --- | --- |
+| `claude-statusline-w7d` | the 7-day sum, reused for 60 s across sessions |
+| `claude-statusline-prompt-<session>` | the live prompt id and when a render first saw it (`-` before the first prompt) |
+| `claude-statusline-loki-<session>` | when Loki first fell behind line 3's cost |
+
+One is kept in `$XDG_STATE_HOME` (`~/.local/state`), because it must outlive reboots:
+`claude-statusline/session-<session>` holds a boundary an hour back and the session's Loki
+sum up to it, in micro-dollars. Each render then asks Loki only for the time since, so a
+session resumed months later costs no more than a new one; summing from the start took
+1.55 s at 180 days, past the 1 s timeout. A background run of the script fills the file
+for a session first seen when over two hours old, and moves the boundary forward once it
+is two hours back. Beside it, `.try` limits that to once every five minutes and `.lock`
+to one run at a time.
+
+Running the script by hand with an old payload writes that payload's `prompt_id` into the
+session's prompt file. Point `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` at a scratch directory,
+and `STATUSLINE_CONFIG` at a scratch file, when testing. `STATUSLINE_SESSION_START` (epoch
+seconds) stands in for the transcript's birth time, and `STATUSLINE_NOW` fixes the clock.
+
+## History
+
+The history starts with the single-line version of June 2026. The commits before the
+repository existed were imported from dated backups of the installed script, each
+commit's author date being its backup's modification time.
