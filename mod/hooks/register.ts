@@ -1,0 +1,455 @@
+import type { EngineInterface, Register } from 'claude-code'
+
+// /sl: how much the claude-statusline status line shows, changed with no model turn and
+// nothing sent to the model. Bare, it opens Claude Code's own picker over the four
+// levels; with arguments it sets the level, show keys and the layout directly. The
+// statusline script owns its config file: this runs its --json and --set, so the names,
+// the checks and the file's format live in one place.
+
+const LEVELS = ['minimal', 'lean', 'standard', 'full'] as const
+type Level = (typeof LEVELS)[number]
+
+const ABOUT: Record<Level, string> = {
+  minimal: 'One line: the model, the context, the rate limits and any warning.',
+  lean: 'The essentials of all four lines, packed into one or two.',
+  standard: 'All four lines without the extras, about 100 columns wide.',
+  full: 'Everything, on all four lines.',
+}
+
+// What `statusline.sh --json` prints
+type Segment = {
+  name: string
+  line: string
+  tier: number
+  at: string
+  shown: boolean
+  by: string | null
+  note: string | null
+}
+type Config = {
+  config: string
+  exists: boolean
+  level: Level
+  level_from: 'config' | 'default' | 'STATUSLINE_LEVEL'
+  layout: 'lines' | 'compact'
+  layout_from: 'config' | 'level'
+  loki: string | null
+  show: Record<string, boolean>
+  levels: string[]
+  lines: string[]
+  groups: Record<string, string[]>
+  segments: Segment[]
+  problems: string[]
+}
+type Answer = { text: string; isTextDisplayOnly: true }
+type View = { columns: number; isColorless?: true }
+
+const HELP = [
+  'ways to use /sl:',
+  '  /sl                     pick a level with the arrow keys',
+  '  /sl lean                set the level: minimal, lean, standard or full',
+  '  /sl show cost version   show names, whatever the level (or: +cost +version)',
+  '  /sl hide today money    hide names (or: -today -money)',
+  "  /sl reset cost          back to the level's choice; /sl reset alone: all of them",
+  "  /sl layout compact      lines, compact, or default (the level's own)",
+  '  /sl list                what each line shows and hides; /sl list all: the full table',
+  'A name is a line (where, session, usage, account), a group (money, limits), a segment',
+  "(cache) or a segment's detail (5h.spend). Several at once: /sl lean +cost -today",
+].join('\n')
+
+const answer = (text: string): Answer => ({ text, isTextDisplayOnly: true })
+
+let projectDir = '' // the session's folder, for $CLAUDE_PROJECT_DIR in a statusLine command
+
+// The question being asked, with a description per option: $.ui.ask takes bare labels,
+// so the dialog's drawing gets them (the ui.render hook below)
+let describing: { question: string; about: Record<string, string> } | undefined
+type Question = {
+  question: string
+  options: { label: string; description?: string }[]
+  [more: string]: unknown
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    projectDir = e.cwd
+    await $.command.register({
+      name: 'sl',
+      description: 'Status line: how much it shows (bare: pick a level)',
+      argumentHint: '[level | show|hide|reset <name>... | layout <how> | list | help]',
+      immediate: true,
+    })
+
+    return next(e)
+  })
+
+  // Claude Code's question dialog, drawn for one of /sl's questions: each option gets its
+  // description. Any other question is drawn as it came.
+  on('ui.render', { component: 'AskUserQuestion', plugin: '*' }, async ($, e, next) => {
+    const asking = describing
+    const [first, ...rest] = e.props.questions as Question[]
+    if (asking === undefined || first?.question !== asking.question) return next(e)
+    const options = first.options.map(o => ({ ...o, description: asking.about[o.label] ?? o.description ?? '' }))
+
+    return next({ ...e, props: { ...e.props, questions: [{ ...first, options }, ...rest] } })
+  })
+
+  on('command.run', { command: 'sl' }, async ($, e) => {
+    try {
+      // A plugin's $.command.run may leave out the arguments, and a host the presentation
+      return await sl($, (e.args ?? '').trim(), e.presentation ?? { columns: 80 })
+    } catch (error) {
+      return answer(error instanceof Error ? error.message : String(error))
+    }
+  })
+}
+
+async function sl($: EngineInterface, args: string, view: View): Promise<Answer> {
+  const script = await scriptPath($)
+  const isThere = await $.fs.stat(script).then(
+    found => found.kind === 'file',
+    () => false,
+  )
+  if (!isThere) {
+    return answer(
+      `no script at ${script}. Install it (tools/install.sh), or name it in STATUSLINE_SCRIPT.`,
+    )
+  }
+  const words = args.split(/\s+/).filter(Boolean)
+  const first = words[0]?.toLowerCase() ?? ''
+  if (first === 'help' || first === '?') return answer(HELP)
+
+  const before = await read($, script)
+  if (first === 'list') {
+    if (words[1]?.toLowerCase() !== 'all') return answer(overview(before, view, (await $.env.get('HOME')) ?? ''))
+    const listed = await run($, script, ['--list'])
+
+    return answer(listed.out.trimEnd())
+  }
+
+  const asked = words.length === 0 ? await fromPicker($, before) : plan(words, before)
+  const planned =
+    'ask' in asked
+      ? asked.ask === 'reset'
+        ? await confirmReset($, before)
+        : await pickLayout($, before)
+      : asked
+  if ('error' in planned) return answer(planned.error)
+  if (planned.ops.length === 0) return answer('unchanged.')
+
+  const set = await run($, script, ['--set', ...planned.ops])
+  if (set.code !== 0) return answer(set.err || `--set exited ${set.code}`)
+
+  return answer(summary(before, await read($, script)))
+}
+
+// ── Reading the arguments ────────────────────────────────────────────────────
+
+type Settled = { ops: string[] } | { error: string }
+type Plan = Settled | { ask: 'reset' | 'layout' }
+
+function names(config: Config): string[] {
+  return [...config.lines, ...Object.keys(config.groups), ...config.segments.map(s => s.name)]
+}
+
+// Levels, verbs that apply to the names after them (show, hide, reset), +name and -name,
+// and layout <how>, in any mix: /sl lean show cost hide today, /sl lean +cost -today.
+function plan(words: readonly string[], config: Config): Plan {
+  const known = new Set(names(config))
+  const ops: string[] = []
+  let verb = ''
+  let isLayoutNext = false
+  for (const word of words.map(w => w.toLowerCase())) {
+    if (isLayoutNext) {
+      isLayoutNext = false
+      const how = word === 'default' ? '' : word
+      if (how !== '' && how !== 'lines' && how !== 'compact') {
+        return { error: `the layout is lines, compact or default, not ${word}` }
+      }
+      ops.push(`layout=${how}`)
+      continue
+    }
+    if (isLevel(word)) {
+      ops.push(`level=${word}`)
+      verb = ''
+      continue
+    }
+    if (word === 'show' || word === 'hide' || word === 'reset') {
+      verb = word
+      continue
+    }
+    if (word === 'layout') {
+      isLayoutNext = true
+      continue
+    }
+    const sign = word[0] === '+' ? 'show' : word[0] === '-' || word[0] === '−' ? 'hide' : ''
+    const name = sign ? word.slice(1) : word
+    const how = sign || verb
+    if (!how) {
+      return { error: unknown(word, [...LEVELS, 'show', 'hide', 'reset', 'layout', 'list', 'help']) }
+    }
+    if (!known.has(name)) return { error: unknown(name, [...known]) }
+    ops.push(`${name}=${how === 'show' ? 'true' : how === 'hide' ? 'false' : ''}`)
+  }
+  if (isLayoutNext) return { ask: 'layout' }
+  if (verb === 'reset' && words.length === 1) return { ask: 'reset' }
+  if (verb && ops.length === 0) return { error: `${verb} what? A name follows it: /sl ${verb} cache` }
+
+  return { ops }
+}
+
+function isLevel(word: string): word is Level {
+  return (LEVELS as readonly string[]).includes(word)
+}
+
+function unknown(word: string, candidates: readonly string[]): string {
+  const near = candidates
+    .map(candidate => ({ candidate, d: distance(word, candidate) }))
+    .filter(({ d }) => d <= (word.length > 4 ? 2 : 1))
+    .sort((a, b) => a.d - b.d)[0]
+
+  return `no ${word} here${near ? `: did you mean ${near.candidate}?` : ''} (/sl help)`
+}
+
+function distance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = row[0] ?? 0
+    row[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const above = row[j] ?? 0
+      row[j] = Math.min(above + 1, (row[j - 1] ?? 0) + 1, diagonal + (a[i - 1] === b[j - 1] ? 0 : 1))
+      diagonal = above
+    }
+  }
+
+  return row[b.length] ?? 0
+}
+
+// ── The pickers: Claude Code's own question dialog, its options described ───
+
+type Option = { label: string; description: string }
+
+// The pick's label, the words typed under Other, or nothing when dismissed (or with
+// nobody to ask, as in a -p run)
+async function ask($: EngineInterface, question: string, options: Option[]): Promise<string | undefined> {
+  describing = { question, about: Object.fromEntries(options.map(o => [o.label, o.description])) }
+  try {
+    const picked = await $.ui.ask(question, { options: options.map(o => o.label), header: 'Status line' })
+
+    return picked.trim() || undefined
+  } catch {
+    return undefined
+  } finally {
+    describing = undefined
+  }
+}
+
+async function fromPicker($: EngineInterface, config: Config): Promise<Plan> {
+  const picked = await ask(
+    $,
+    `How much should the status line show? It shows ${config.level} now.`,
+    LEVELS.map(level => ({
+      label: level,
+      description: `${ABOUT[level]}${level === config.level ? ' (now)' : ''}`,
+    })),
+  )
+  if (picked === undefined) return { ops: [] }
+  const word = picked.toLowerCase()
+  if (isLevel(word)) return { ops: word === config.level ? [] : [`level=${word}`] }
+
+  return plan(word.split(/\s+/), config) // typed under Other: read as arguments
+}
+
+async function pickLayout($: EngineInterface, config: Config): Promise<Settled> {
+  const own = config.level === 'lean' || config.level === 'minimal' ? 'compact' : 'lines'
+  const picked = await ask($, `How should the lines sit? Now: ${config.layout}.`, [
+    { label: 'lines', description: 'One line per question: where, session, usage, account.' },
+    { label: 'compact', description: 'The lines packed into as few as fit, ┃ between them.' },
+    { label: 'default', description: `The level's own: ${own} for ${config.level}.` },
+  ])
+  if (picked === undefined) return { ops: [] }
+  const planned = plan(['layout', picked], config)
+
+  return 'ask' in planned ? { ops: [] } : planned
+}
+
+async function confirmReset($: EngineInterface, config: Config): Promise<Settled> {
+  const keys = Object.keys(config.show).map(k => `${k}=${config.show[k]}`)
+  if (config.layout_from === 'config') keys.push(`layout=${config.layout}`)
+  if (keys.length === 0) return { error: `nothing to reset: ${config.level} decides everything` }
+  const picked = await ask($, `Clear these, and let ${config.level} decide? ${keys.join(' ')}`, [
+    { label: 'Clear them', description: `Every show key, and the layout, back to the level's choice.` },
+    { label: 'Keep them', description: 'No change.' },
+  ])
+  if (picked !== 'Clear them') return { ops: [] }
+
+  return {
+    ops: [
+      ...Object.keys(config.show).map(k => `${k}=`),
+      ...(config.layout_from === 'config' ? ['layout='] : []),
+    ],
+  }
+}
+
+// ── Saying what happened ─────────────────────────────────────────────────────
+
+function summary(before: Config, after: Config): string {
+  const parts = [`${after.level}${before.level === after.level ? '' : ` (was ${before.level})`}`]
+  // A layout that follows the level goes unsaid: the level's own description covers it
+  const isLayoutSet = before.layout_from === 'config' || after.layout_from === 'config'
+  if (before.layout !== after.layout && isLayoutSet) {
+    parts.push(`${after.layout} layout (was ${before.layout})`)
+  }
+  const showing: string[] = []
+  const hiding: string[] = []
+  const freed: string[] = []
+  for (const key of new Set([...Object.keys(before.show), ...Object.keys(after.show)])) {
+    const now = after.show[key]
+    if (before.show[key] === now) continue
+    if (now === undefined) freed.push(key)
+    else (now ? showing : hiding).push(key)
+  }
+  if (showing.length) parts.push(`showing ${and(showing)}`)
+  if (hiding.length) parts.push(`hiding ${and(hiding)}`)
+  if (freed.length) parts.push(`${and(freed)} back to the level's choice`)
+  const lines = [`${parts.join(', ')}.`]
+  if (after.level_from === 'STATUSLINE_LEVEL') {
+    lines.push(`This session's STATUSLINE_LEVEL decides its level, whatever the file says.`)
+  }
+  for (const problem of after.problems) lines.push(`⚠ ${problem}`)
+
+  return lines.join('\n')
+}
+
+function and(words: readonly string[]): string {
+  return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
+}
+
+// /sl list: each line's names, shown then hidden, in the order the levels add them. A
+// command's answer is drawn without styles, so the words say it, not a color.
+function overview(config: Config, view: View, home: string): string {
+  const from = { config: '', default: ' (the default)', STATUSLINE_LEVEL: ' (from STATUSLINE_LEVEL)' }[
+    config.level_from
+  ]
+  const where = config.exists
+    ? home && config.config.startsWith(`${home}/`)
+      ? `~${config.config.slice(home.length)}`
+      : config.config
+    : 'no config file yet'
+  const out = [`${config.level}${from} · ${config.layout} layout · Loki ${config.loki ? 'on' : 'off'} · ${where}`]
+  const word = (s: Segment) => {
+    const text = `${s.name}${s.by ? '*' : ''}`
+
+    return { width: text.length, text }
+  }
+  for (const line of config.lines) {
+    const segments = config.segments.filter(s => s.line === line).sort((a, b) => a.tier - b.tier)
+    const shown = segments.filter(s => s.shown).map(word)
+    const hidden = segments.filter(s => !s.shown).map(word)
+    out.push(...wrap(line.padEnd(9), shown.length ? shown : [{ width: 6, text: '(none)' }], view.columns))
+    if (hidden.length) out.push(...wrap(`${' '.repeat(9)}hidden: `, hidden, view.columns))
+  }
+  const groups = Object.entries(config.groups).map(([name, members]) => `${name}: ${members.join(' ')}`)
+  out.push(...wrap('groups'.padEnd(9), [{ width: 0, text: groups.join(' · ') }], view.columns))
+  const marks = config.segments.some(s => s.by) ? '*: a show key decided · ' : ''
+  out.push(`${marks}/sl show <name> · /sl hide <name> · /sl help`)
+  for (const problem of config.problems) out.push(`⚠ ${problem}`)
+
+  return out.join('\n')
+}
+
+// Rows that fit the transcript, which draws a command's answer 5 columns in ("  ⎿  ")
+function wrap(label: string, words: readonly { width: number; text: string }[], columns: number): string[] {
+  const room = columns - 7
+  const rows: string[] = []
+  let row = label
+  let used = label.length
+  for (const word of words) {
+    if (used > label.length && used + 1 + word.width > room) {
+      rows.push(row)
+      row = ' '.repeat(label.length)
+      used = label.length
+    }
+    row += `${used > label.length ? ' ' : ''}${word.text}`
+    used += (used > label.length ? 1 : 0) + word.width
+  }
+  rows.push(row)
+
+  return rows
+}
+
+// ── The script ───────────────────────────────────────────────────────────────
+
+// STATUSLINE_SCRIPT, else the statusline.sh the statusLine setting runs (here, a
+// project's own copy), else the one tools/install.sh installs
+async function scriptPath($: EngineInterface): Promise<string> {
+  const named = await $.env.get('STATUSLINE_SCRIPT')
+  if (named) return named
+  const home = (await $.env.get('HOME')) ?? ''
+  const setting = await $.settings.read({ key: 'statusLine' }).catch(() => undefined)
+  const command =
+    typeof setting === 'object' && setting !== null && 'command' in setting
+      ? String((setting as { command: unknown }).command)
+      : ''
+  const word = shellWords(command).find(w => /(^|\/)statusline\.sh$/.test(w))
+  if (word !== undefined) {
+    const project = (await $.env.get('CLAUDE_PROJECT_DIR')) || projectDir
+
+    return word
+      .replace(/^~(?=\/)/, home)
+      .replace(/\$\{?HOME\}?/g, home)
+      .replace(/\$\{?CLAUDE_PROJECT_DIR\}?/g, project)
+  }
+  const configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`
+
+  return `${configDir}/statusline.sh`
+}
+
+// A command's words, its quotes taken off: enough to find a script path in it
+function shellWords(command: string): string[] {
+  const words: string[] = []
+  let word = ''
+  let quote = ''
+  let isInWord = false
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i] ?? ''
+    if (quote) {
+      if (c === quote) quote = ''
+      else if (c === '\\' && quote === '"' && i + 1 < command.length) word += command[++i]
+      else word += c
+    } else if (c === '"' || c === "'") {
+      quote = c
+      isInWord = true
+    } else if (c === '\\' && i + 1 < command.length) {
+      word += command[++i]
+      isInWord = true
+    } else if (/\s/.test(c)) {
+      if (isInWord) words.push(word)
+      word = ''
+      isInWord = false
+    } else {
+      word += c
+      isInWord = true
+    }
+  }
+  if (isInWord) words.push(word)
+
+  return words
+}
+
+async function run($: EngineInterface, script: string, args: readonly string[]) {
+  const ran = await $.process.run(['bash', script, ...args], { timeoutMs: 15_000 })
+
+  return { code: ran.exitCode, out: ran.stdout, err: ran.stderr.trim() }
+}
+
+async function read($: EngineInterface, script: string): Promise<Config> {
+  const listed = await run($, script, ['--json'])
+  if (listed.code === 2) {
+    throw new Error(`${script} predates /sl (it has no --json): install a newer one with tools/install.sh`)
+  }
+  if (listed.code !== 0) throw new Error(listed.err || `${script} --json exited ${listed.code}`)
+
+  return JSON.parse(listed.out) as Config
+}

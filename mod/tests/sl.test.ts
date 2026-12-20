@@ -1,0 +1,308 @@
+import type { On } from 'claude-code'
+import { expect, test } from 'claude-code/testing'
+
+// Nothing sits beneath the mod in a test: these hooks stand for the engine. A fake
+// statusline.sh answers --json, --list and --set from a config held here, and the
+// question dialog answers with a pick.
+
+type Cfg = { level?: string; layout?: string; show: Record<string, boolean> }
+
+const SEGMENTS = [
+  { name: 'dir', line: 'where', tier: 0 },
+  { name: 'repo', line: 'where', tier: 2 },
+  { name: 'model', line: 'session', tier: 0 },
+  { name: 'version', line: 'session', tier: 1 },
+  { name: 'context', line: 'usage', tier: 0 },
+  { name: 'cost', line: 'usage', tier: 1 },
+  { name: 'cache', line: 'usage', tier: 1 },
+  { name: 'today', line: 'account', tier: 0 },
+  { name: '5h', line: 'account', tier: 0 },
+  { name: '5h.spend', line: 'account', tier: 1 },
+]
+const TIER: Record<string, number> = { minimal: 0, lean: 0, standard: 1, full: 3 }
+const SCRIPT = '/home/u/.claude/statusline.sh'
+
+function json(cfg: Cfg, extra: Record<string, unknown> = {}): string {
+  const level = cfg.level ?? 'full'
+  const top = TIER[level] ?? 3
+
+  return JSON.stringify({
+    config: '/home/u/.config/claude-statusline/config.json',
+    exists: true,
+    level,
+    level_from: cfg.level ? 'config' : 'default',
+    layout: cfg.layout ?? (top === 0 ? 'compact' : 'lines'),
+    layout_from: cfg.layout ? 'config' : 'level',
+    loki: null,
+    show: cfg.show,
+    levels: ['minimal', 'lean', 'standard', 'full'],
+    lines: ['where', 'session', 'usage', 'account'],
+    groups: { money: ['cost', 'today', '5h.spend'], limits: ['5h'] },
+    segments: SEGMENTS.map(s => {
+      const own = cfg.show[s.name]
+      const at = s.tier === 0 ? 'lean' : s.tier === 1 ? 'standard' : 'full'
+
+      return { ...s, at, shown: own ?? s.tier <= top, by: own === undefined ? null : s.name, note: null }
+    }),
+    problems: [],
+    ...extra,
+  })
+}
+
+type Ran = { exitCode: number; stdout: string; stderr: string }
+type Options = {
+  pick?: string // what the question dialog answers
+  extra?: Record<string, unknown> // fields over --json's
+  command?: string // the statusLine setting's command
+  isMissing?: boolean // no script there
+  exitCode?: number // every run of the script exits so, saying nothing
+  onAsk?: (questions: unknown[]) => Promise<void> // while the dialog is up
+}
+
+// The engine and a statusline.sh at SCRIPT holding `start`; returns what ran and was asked
+function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exitCode, onAsk }: Options = {}) {
+  const cfg: Cfg = JSON.parse(JSON.stringify(start)) as Cfg
+  const runs: string[][] = []
+  const asked: { question: string; options: { label: string; description: string }[] }[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: { command: 'sl' } }))
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
+  on('settings.read', () => ({
+    value: { statusLine: { type: 'command', command: command ?? `bash ${SCRIPT}` } },
+  }))
+  on('fs.stat', () => {
+    if (isMissing) throw new Error('stat failed: ENOENT')
+
+    return { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false } }
+  })
+  on('process.run', (_, e) => {
+    const argv = [...e.argv]
+    runs.push(argv)
+    if (exitCode !== undefined) return { value: done({ exitCode, stdout: '', stderr: '' }) }
+    const [, , mode, ...ops] = argv
+    let stdout = ''
+    if (mode === '--json') stdout = json(cfg, extra)
+    if (mode === '--list') stdout = 'the full table\n'
+    if (mode === '--set') {
+      for (const op of ops) {
+        const [key = '', value = ''] = op.split('=')
+        if (key === 'level' || key === 'layout') {
+          if (value) cfg[key] = value
+          else delete cfg[key]
+        } else if (value) cfg.show[key] = value === 'true'
+        else delete cfg.show[key]
+      }
+    }
+
+    return { value: done({ exitCode: 0, stdout, stderr: '' }) }
+  })
+  // $.ui.ask raises a call of the AskUserQuestion tool: answered here, as the person
+  on('tool.call', async (_, e) => {
+    if (e.tool !== 'AskUserQuestion') return { deny: 'only questions here' }
+    const [question] = e.questions
+    if (question) asked.push(question)
+    if (onAsk) await onAsk(e.questions)
+    if (pick === undefined || !question) return { deny: 'dismissed' }
+
+    return { result: { questions: e.questions, answers: { [question.question]: pick } } }
+  })
+
+  return { runs, asked, cfg }
+}
+
+// /sl as typed at the prompt of a 100-column terminal
+const VIEW = { isFullscreen: false, columns: 100 }
+const typed = (args = '') => ({ command: 'sl', args, origin: { kind: 'composer' as const }, presentation: VIEW })
+const done = (ran: Ran) => ({ ...ran, isStdoutTruncated: false, isStderrTruncated: false })
+const sets = (runs: string[][]) => runs.filter(r => r[2] === '--set').map(r => r.slice(3))
+
+test('bare /sl offers every level and sets the pick', async ($, on) => {
+  const { runs, asked } = engine(on, { show: {} }, { pick: 'lean' })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ran = await $.command.run(typed())
+
+  expect(ran.text).toBe('lean (was full).')
+  expect(ran.isTextDisplayOnly).toBe(true)
+  expect(sets(runs)).toEqual([['level=lean']])
+  const [question] = asked
+  expect(question?.question).toBe('How much should the status line show? It shows full now.')
+  expect(question?.options.map(o => o.label)).toEqual(['minimal', 'lean', 'standard', 'full'])
+  expect(runs.every(r => r[0] === 'bash' && r[1] === SCRIPT)).toBe(true)
+})
+
+test('the dialog is drawn with each level described, its own questions alone', async ($, on) => {
+  const drawn: unknown[][] = []
+  on('ui.render', (_, e, next) => {
+    if (e.component === 'AskUserQuestion') drawn.push(e.props.questions)
+
+    return next(e)
+  })
+  const props = (questions: unknown[]) => ({ tool: 'AskUserQuestion', questions })
+  const draw = async (questions: unknown[]) => {
+    const ui = await $.ui.mount({
+      plugin: 'statusline-levels',
+      surface: 'terminal',
+      component: 'AskUserQuestion',
+      props: props(questions),
+    })
+    await ui.unmount()
+  }
+  engine(on, { show: {} }, { pick: 'lean', onAsk: draw })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed())
+  const other = [{ question: 'Which one?', header: 'Other', multiSelect: false,
+                   options: [{ label: 'lean', description: 'theirs' }, { label: 'b', description: '' }] }]
+  await draw(other)
+
+  const [ours, theirs] = drawn as { options: { label: string; description: string }[] }[][]
+  expect(ours?.[0]?.options.map(o => o.description)).toEqual([
+    'One line: the model, the context, the rate limits and any warning.',
+    'The essentials of all four lines, packed into one or two.',
+    'All four lines without the extras, about 100 columns wide.',
+    'Everything, on all four lines. (now)',
+  ])
+  expect(theirs).toEqual(other)
+})
+
+test('a dismissed picker, or the level it has, changes nothing', async ($, on) => {
+  const { runs } = engine(on, { level: 'standard', show: {} }, { pick: 'standard' })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed())).text).toBe('unchanged.')
+  expect(sets(runs)).toEqual([])
+})
+
+test('a dismissed picker changes nothing', async ($, on) => {
+  const { runs } = engine(on, { show: {} })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed())).text).toBe('unchanged.')
+  expect(sets(runs)).toEqual([])
+})
+
+test('words typed under Other are read as arguments', async ($, on) => {
+  const { runs } = engine(on, { show: {} }, { pick: 'hide cache' })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ran = await $.command.run(typed())
+
+  expect(sets(runs)).toEqual([['cache=false']])
+  expect(ran.text).toBe('full, hiding cache.')
+})
+
+test('levels, verbs and signs mix in one command, applied in one --set', async ($, on) => {
+  const { runs } = engine(on, { show: { repo: true } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ran = await $.command.run(typed('lean +cost -today reset repo show version'))
+
+  expect(sets(runs)).toEqual([['level=lean', 'cost=true', 'today=false', 'repo=', 'version=true']])
+  expect(ran.text).toBe(
+    "lean (was full), showing cost and version, hiding today, repo back to the level's choice.",
+  )
+})
+
+test('the layout takes lines, compact or default, and asks when bare', async ($, on) => {
+  const { runs, asked } = engine(on, { layout: 'compact', show: {} }, { pick: 'default' })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('layout lines'))
+  await $.command.run(typed('layout'))
+
+  expect(sets(runs)).toEqual([['layout=lines'], ['layout=']])
+  expect(asked[0]?.options.map(o => o.label)).toEqual(['lines', 'compact', 'default'])
+})
+
+test('a layout set in the file is reported when it changes', async ($, on) => {
+  engine(on, { show: {} })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('layout compact'))).text).toBe(
+    'full, compact layout (was lines).',
+  )
+})
+
+test('reset alone asks first, then clears every show key and the layout', async ($, on) => {
+  const { runs, asked, cfg } = engine(
+    on,
+    { layout: 'compact', show: { cost: true, today: false } },
+    { pick: 'Clear them' },
+  )
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('reset'))
+
+  expect(asked[0]?.question).toBe('Clear these, and let full decide? cost=true today=false layout=compact')
+  expect(sets(runs)).toEqual([['cost=', 'today=', 'layout=']])
+  expect(cfg).toEqual({ show: {} })
+})
+
+test('a misspelling is named, with the nearest name, and nothing is set', async ($, on) => {
+  const { runs } = engine(on, { show: {} })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('hide cahce'))).text).toBe(
+    'no cahce here: did you mean cache? (/sl help)',
+  )
+  expect((await $.command.run(typed('standrad'))).text).toBe(
+    'no standrad here: did you mean standard? (/sl help)',
+  )
+  expect((await $.command.run(typed('hide'))).text).toBe(
+    'hide what? A name follows it: /sl hide cache',
+  )
+  expect(sets(runs)).toEqual([])
+})
+
+test('/sl list names what each line shows and hides, in words', async ($, on) => {
+  engine(on, { level: 'standard', show: { cost: false } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const listed = (await $.command.run(typed('list'))).text ?? ''
+
+  expect(listed.split('\n')).toEqual([
+    'standard · lines layout · Loki off · ~/.config/claude-statusline/config.json',
+    'where    dir',
+    '         hidden: repo',
+    'session  model version',
+    'usage    context cache',
+    '         hidden: cost*',
+    'account  today 5h 5h.spend',
+    'groups   money: cost today 5h.spend · limits: 5h',
+    '*: a show key decided · /sl show <name> · /sl hide <name> · /sl help',
+  ])
+  expect((await $.command.run(typed('list all'))).text).toBe('the full table')
+})
+
+test('notes what overrides the file, and what is wrong in it', async ($, on) => {
+  engine(on, { show: {} }, {
+    extra: { level_from: 'STATUSLINE_LEVEL', problems: ["config: unknown name 'cahce'"] },
+  })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const ran = await $.command.run(typed('show cost'))
+
+  expect(ran.text).toBe(
+    "full, showing cost.\nThis session's STATUSLINE_LEVEL decides its level, whatever the file says." +
+      "\n⚠ config: unknown name 'cahce'",
+  )
+})
+
+test('finds the project copy the statusLine setting runs', async ($, on) => {
+  const { runs } = engine(on, { show: {} }, { command: 'bash "$CLAUDE_PROJECT_DIR/statusline.sh"' })
+  await $.session.start({ cwd: '/work/repo', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('lean'))
+
+  expect([...new Set(runs.map(r => r[1]))]).toEqual(['/work/repo/statusline.sh'])
+})
+
+test('says how to fix a missing or too old script', async ($, on) => {
+  engine(on, { show: {} }, { isMissing: true })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('lean'))).text).toBe(
+    `no script at ${SCRIPT}. Install it (tools/install.sh), or name it in STATUSLINE_SCRIPT.`,
+  )
+})
+
+test('an old script without --json is named as such', async ($, on) => {
+  engine(on, { show: {} }, { exitCode: 2 })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('lean'))).text).toBe(
+    `${SCRIPT} predates /sl (it has no --json): install a newer one with tools/install.sh`,
+  )
+})
