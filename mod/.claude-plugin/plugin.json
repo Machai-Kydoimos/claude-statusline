@@ -1,6 +1,9 @@
 {
   "name": "statusline-levels",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "engines": {
+    "claude-code": ">=2.1.353"
+  },
   "description": "/sl: choose how much the claude-statusline status line shows, with an arrow-key picker or arguments",
   "author": {
     "name": "Machai-Kydoimos"

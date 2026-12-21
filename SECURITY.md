@@ -7,6 +7,11 @@ this repository's [Security
 tab](https://github.com/Machai-Kydoimos/claude-statusline/security/advisories/new). Do not
 open a public issue for anything with a security dimension.
 
+## Supported versions
+
+Fixes go to `main` and into the next release. Report against the latest release, or
+`main`; `~/.claude/statusline.sh --version` says which release is installed.
+
 ## What runs, and what it reaches
 
 A status line runs often and unattended: every render, every 10 seconds with

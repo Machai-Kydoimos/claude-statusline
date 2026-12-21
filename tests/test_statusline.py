@@ -456,7 +456,8 @@ def bash_before_5() -> str | None:
 @pytest.mark.skipif(bash_before_5() is None, reason="/bin/bash is 5 or later (macOS has 3.2)")
 def test_a_bash_before_5_shows_how_to_get_one():
     """macOS's own bash runs the script when nothing newer comes first on the PATH. The
-    status line then says what to install; /sl, which runs --json, gets it on stderr."""
+    status line then says what to install; /sl, which runs --json, gets it on stderr.
+    --version still answers, so a report can say which release it is."""
     old = bash_before_5()
     stdin = json.dumps(load("live-2.1.353.json"))
     shown = subprocess.run([old, str(STATUSLINE)], input=stdin, capture_output=True,
@@ -467,6 +468,10 @@ def test_a_bash_before_5_shows_how_to_get_one():
                             timeout=20)
     assert listed.returncode == 1 and listed.stdout == ""
     assert "brew install bash" in listed.stderr
+    version = subprocess.run([old, str(STATUSLINE), "--version"], capture_output=True,
+                             text=True, timeout=20)
+    assert version.returncode == 0 and re.fullmatch(
+        r"claude-statusline \d+\.\d+\.\d+\n", version.stdout), version
 
 
 def test_shellcheck_reports_nothing():
