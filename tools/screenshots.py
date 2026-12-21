@@ -40,7 +40,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from statusline import STATUSLINE, FakeLoki, run  # noqa: E402 (needs the path above)
 
 DOCS = ROOT / "docs"
-NOW = 1_798_000_000                       # the clock, as STATUSLINE_NOW
+NOW = 1_798_000_000  # the clock, as STATUSLINE_NOW
 LEVELS = ["minimal", "lean", "standard", "full"]
 
 # The status line's links are OSC 8 sequences ended by BEL, which rich's ANSI parser does
@@ -52,7 +52,8 @@ LINK = re.compile(r"\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)")
 # font keeps the columns.
 SVG_FORMAT = re.sub(r"\s*@font-face \{\{.*?\}\}", "", CONSOLE_SVG_FORMAT, flags=re.S).replace(
     "font-family: Fira Code, monospace;",
-    'font-family: "Fira Code", "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;')
+    'font-family: "Fira Code", "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;',
+)
 
 
 def about() -> dict[str, str]:
@@ -68,10 +69,16 @@ def demo_repo(home: Path) -> Path:
     committed, so the git segment has something to say."""
     project = home / "code" / "my-app"
     project.mkdir(parents=True)
-    env = {**os.environ, "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull,
-           "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "demo",
-           "GIT_AUTHOR_EMAIL": "demo@example.invalid", "GIT_COMMITTER_NAME": "demo",
-           "GIT_COMMITTER_EMAIL": "demo@example.invalid"}
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "demo",
+        "GIT_AUTHOR_EMAIL": "demo@example.invalid",
+        "GIT_COMMITTER_NAME": "demo",
+        "GIT_COMMITTER_EMAIL": "demo@example.invalid",
+    }
 
     def git(*args: str) -> None:
         subprocess.run(["git", *args], cwd=project, env=env, check=True, capture_output=True)
@@ -104,34 +111,62 @@ def demo_payload(project: Path) -> dict:
         "effort": {"level": "high"},
         "session_name": "login flow",
         "model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"},
-        "workspace": {"current_dir": str(project), "project_dir": str(project),
-                      "added_dirs": [],
-                      "repo": {"host": "github.com", "owner": "you", "name": "my-app"}},
-        "pr": {"number": 42, "url": "https://github.com/you/my-app/pull/42",
-               "review_state": "pending"},
+        "workspace": {
+            "current_dir": str(project),
+            "project_dir": str(project),
+            "added_dirs": [],
+            "repo": {"host": "github.com", "owner": "you", "name": "my-app"},
+        },
+        "pr": {
+            "number": 42,
+            "url": "https://github.com/you/my-app/pull/42",
+            "review_state": "pending",
+        },
         "version": "2.1.353",
         "output_style": {"name": "default"},
-        "cost": {"total_cost_usd": 4.12, "total_duration_ms": 4_320_000,
-                 "total_api_duration_ms": 1_180_000, "total_lines_added": 214,
-                 "total_lines_removed": 37},
-        "context_window": {"total_input_tokens": 91_000, "total_output_tokens": 12_000,
-                           "context_window_size": 200_000,
-                           "current_usage": {"input_tokens": 3, "output_tokens": 900,
-                                             "cache_creation_input_tokens": 2_400,
-                                             "cache_read_input_tokens": 66_000},
-                           "used_percentage": 41, "remaining_percentage": 59},
+        "cost": {
+            "total_cost_usd": 4.12,
+            "total_duration_ms": 4_320_000,
+            "total_api_duration_ms": 1_180_000,
+            "total_lines_added": 214,
+            "total_lines_removed": 37,
+        },
+        "context_window": {
+            "total_input_tokens": 91_000,
+            "total_output_tokens": 12_000,
+            "context_window_size": 200_000,
+            "current_usage": {
+                "input_tokens": 3,
+                "output_tokens": 900,
+                "cache_creation_input_tokens": 2_400,
+                "cache_read_input_tokens": 66_000,
+            },
+            "used_percentage": 41,
+            "remaining_percentage": 59,
+        },
         "exceeds_200k_tokens": False,
-        "prompt_cache": {"warm": True, "caching_observed": True, "ttl": "1h",
-                         "expires_at": NOW + 2_900, "requests": 57, "misses": 1,
-                         "expected_rebuilds": 0, "hit_ratio": 0.962,
-                         "cache_write_tokens": 80_000, "miss_recache_tokens": 31_000,
-                         "last_miss_at": NOW - 1_500, "last_miss_cause": "ttl_expired",
-                         "miss_causes": {"ttl_expired": 1},
-                         "recache_tokens_if_cold": 68_400},
+        "prompt_cache": {
+            "warm": True,
+            "caching_observed": True,
+            "ttl": "1h",
+            "expires_at": NOW + 2_900,
+            "requests": 57,
+            "misses": 1,
+            "expected_rebuilds": 0,
+            "hit_ratio": 0.962,
+            "cache_write_tokens": 80_000,
+            "miss_recache_tokens": 31_000,
+            "last_miss_at": NOW - 1_500,
+            "last_miss_cause": "ttl_expired",
+            "miss_causes": {"ttl_expired": 1},
+            "recache_tokens_if_cold": 68_400,
+        },
         "fast_mode": False,
         "thinking": {"enabled": True},
-        "rate_limits": {"five_hour": {"used_percentage": 31, "resets_at": NOW + 15_600},
-                        "seven_day": {"used_percentage": 22, "resets_at": NOW + 400_000}},
+        "rate_limits": {
+            "five_hour": {"used_percentage": 31, "resets_at": NOW + 15_600},
+            "seven_day": {"used_percentage": 22, "resets_at": NOW + 400_000},
+        },
     }
 
 
@@ -161,15 +196,26 @@ class Demo:
         self.loki = FakeLoki()
         self.loki.results = SUMS
         # Grafana's datasource proxy, as a stock otel-lgtm serves it: line 2's ID links
-        self.url = (f"http://127.0.0.1:{self.loki.server.server_port}"
-                    "/api/datasources/proxy/uid/loki/loki/api/v1/query")
+        self.url = (
+            f"http://127.0.0.1:{self.loki.server.server_port}"
+            "/api/datasources/proxy/uid/loki/loki/api/v1/query"
+        )
 
     def lines(self, level: str, columns: int) -> list[Text]:
         runtime = Path(tempfile.mkdtemp(dir=self.scratch))
-        result = run(STATUSLINE, self.payload, columns=columns, runtime_dir=runtime,
-                     loki_url=None, config={"level": level, "loki": self.url},
-                     env={"HOME": str(self.home), "STATUSLINE_NOW": str(NOW),
-                          "STATUSLINE_SESSION_START": str(NOW - 4_320)})
+        result = run(
+            STATUSLINE,
+            self.payload,
+            columns=columns,
+            runtime_dir=runtime,
+            loki_url=None,
+            config={"level": level, "loki": self.url},
+            env={
+                "HOME": str(self.home),
+                "STATUSLINE_NOW": str(NOW),
+                "STATUSLINE_SESSION_START": str(NOW - 4_320),
+            },
+        )
         assert result.returncode == 0 and not result.stderr, result
         return [Text.from_ansi(LINK.sub("", line)) for line in result.stdout.splitlines()]
 
@@ -180,15 +226,28 @@ class Demo:
 def terminal(lines: list[Text], columns: int, title: str, caption: str = "") -> Panel:
     """A terminal `columns` wide, drawn as a frame: one column of padding puts the status
     line two columns in, where Claude Code draws it, and the frame marks the edge."""
-    return Panel(Group(*lines), width=columns, box=box.ROUNDED, border_style="dim",
-                 padding=(0, 1), title=Text(title, style="bold"), title_align="left",
-                 subtitle=Text(caption, style="dim") if caption else None,
-                 subtitle_align="left")
+    return Panel(
+        Group(*lines),
+        width=columns,
+        box=box.ROUNDED,
+        border_style="dim",
+        padding=(0, 1),
+        title=Text(title, style="bold"),
+        title_align="left",
+        subtitle=Text(caption, style="dim") if caption else None,
+        subtitle_align="left",
+    )
 
 
 def save(name: str, title: str, width: int, rows: list[RenderableType]) -> None:
-    console = Console(record=True, width=width, file=io.StringIO(), force_terminal=True,
-                      color_system="truecolor", legacy_windows=False)
+    console = Console(
+        record=True,
+        width=width,
+        file=io.StringIO(),
+        force_terminal=True,
+        color_system="truecolor",
+        legacy_windows=False,
+    )
     for row in rows:
         console.print(row)
     path = DOCS / f"{name}.svg"
@@ -205,18 +264,34 @@ def main() -> None:
             # Under the prompt, as Claude Code draws it: the full level at 132 columns
             rule = Text("─" * 132, style="dim")
             prompt = Text.assemble(("❯ ", "bold"), (" ", "reverse"))
-            save("statusline", "claude-statusline: the full level, 132 columns", 132,
-                 [rule, prompt, rule, *(Text("  ") + line for line in demo.lines("full", 132))])
+            save(
+                "statusline",
+                "claude-statusline: the full level, 132 columns",
+                132,
+                [rule, prompt, rule, *(Text("  ") + line for line in demo.lines("full", 132))],
+            )
 
             # The four levels, each at 120 columns
-            save("levels", "claude-statusline: the four levels, at 120 columns", 120,
-                 [terminal(demo.lines(level, 120), 120, level, descriptions[level])
-                  for level in LEVELS])
+            save(
+                "levels",
+                "claude-statusline: the four levels, at 120 columns",
+                120,
+                [
+                    terminal(demo.lines(level, 120), 120, level, descriptions[level])
+                    for level in LEVELS
+                ],
+            )
 
             # One session at three widths: what goes first when a line does not fit
-            save("widths", "claude-statusline: the full level at three widths", 140,
-                 [terminal(demo.lines("full", columns), columns, f"{columns} columns")
-                  for columns in (140, 100, 64)])
+            save(
+                "widths",
+                "claude-statusline: the full level at three widths",
+                140,
+                [
+                    terminal(demo.lines("full", columns), columns, f"{columns} columns")
+                    for columns in (140, 100, 64)
+                ],
+            )
         finally:
             demo.close()
 

@@ -20,8 +20,13 @@ NOTES = ROOT / "tools" / "release-notes.sh"
 
 def released() -> str:
     """The release statusline.sh belongs to, as --version prints it."""
-    out = subprocess.run(["bash", str(ROOT / "statusline.sh"), "--version"], input="",
-                         capture_output=True, text=True, timeout=10)
+    out = subprocess.run(
+        ["bash", str(ROOT / "statusline.sh"), "--version"],
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     assert out.returncode == 0 and out.stderr == "", out
     match = re.fullmatch(r"claude-statusline (\d+\.\d+\.\d+)\n", out.stdout)
     assert match, out.stdout
@@ -38,7 +43,8 @@ def test_the_changelog_names_the_plugins_version():
     """Claude Code updates an installed plugin only when its version changes, so the version
     moves with the plugin alone, and the entry that ships a new one names it."""
     assert re.search(rf"\bstatusline-levels {re.escape(PLUGIN['version'])}\b", CHANGELOG), (
-        f"CHANGELOG.md does not name statusline-levels {PLUGIN['version']}")
+        f"CHANGELOG.md does not name statusline-levels {PLUGIN['version']}"
+    )
 
 
 def test_the_marketplace_lists_the_plugin_by_name_with_no_version_of_its_own():
@@ -49,8 +55,7 @@ def test_the_marketplace_lists_the_plugin_by_name_with_no_version_of_its_own():
 
 
 def release_notes(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["bash", str(NOTES), *args], capture_output=True, text=True,
-                          timeout=10)
+    return subprocess.run(["bash", str(NOTES), *args], capture_output=True, text=True, timeout=10)
 
 
 def test_release_notes_are_the_newest_entry_one_line_per_paragraph(tmp_path):
@@ -58,7 +63,8 @@ def test_release_notes_are_the_newest_entry_one_line_per_paragraph(tmp_path):
     each wrapped paragraph and list item onto one line; headings and code blocks stay as
     written."""
     changelog = tmp_path / "CHANGELOG.md"
-    changelog.write_text(textwrap.dedent("""\
+    changelog.write_text(
+        textwrap.dedent("""\
         # Changelog
 
         The header, which
@@ -88,7 +94,8 @@ def test_release_notes_are_the_newest_entry_one_line_per_paragraph(tmp_path):
         ## 1.0.0 — 2026-12-21
 
         The first release.
-        """))
+        """)
+    )
     result = release_notes(str(changelog))
     assert result.returncode == 0 and result.stderr == "", result
     assert result.stdout == textwrap.dedent("""\
@@ -119,7 +126,7 @@ def test_the_release_notes_of_this_changelog_change_only_line_breaks():
     for line in result.stdout.splitlines():
         if line.startswith("```"):
             fence = not fence
-        elif not fence:   # outside code, an indented line can only be a nested list item
+        elif not fence:  # outside code, an indented line can only be a nested list item
             assert not re.match(r"[ \t]+(?![-*+] |\d+\. )\S", line), line
 
 

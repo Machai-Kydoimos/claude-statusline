@@ -66,10 +66,18 @@ class FakeLoki:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802 (http.server's name)
                 fake.queries.append(self.path)
-                body = json.dumps({"status": "success", "data": {
-                    "resultType": "vector",
-                    "result": [{"metric": labels, "value": [0, str(value)]}
-                               for labels, value in fake.results]}}).encode()
+                body = json.dumps(
+                    {
+                        "status": "success",
+                        "data": {
+                            "resultType": "vector",
+                            "result": [
+                                {"metric": labels, "value": [0, str(value)]}
+                                for labels, value in fake.results
+                            ],
+                        },
+                    }
+                ).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -109,10 +117,17 @@ def width(line: str) -> int:
     return wcswidth(visible(line))
 
 
-def run(script: Path, stdin: str, *, columns: int, runtime_dir: Path,
-        loki_url: str | None = "http://127.0.0.1:1/unreachable",
-        config: dict | str | None = None, args: tuple[str, ...] = (),
-        env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def run(
+    script: Path,
+    stdin: str,
+    *,
+    columns: int,
+    runtime_dir: Path,
+    loki_url: str | None = "http://127.0.0.1:1/unreachable",
+    config: dict | str | None = None,
+    args: tuple[str, ...] = (),
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     """Run a status line script with an isolated runtime, cache, state dir, config and Loki.
 
     The config file is runtime_dir/config.json, written from `config` when given; the real
@@ -134,8 +149,15 @@ def run(script: Path, stdin: str, *, columns: int, runtime_dir: Path,
         **({} if loki_url is None else {"STATUSLINE_LOKI_URL": loki_url}),
         **(env or {}),
     }
-    return subprocess.run(["bash", str(script), *args], input=stdin, capture_output=True,
-                          text=True, env=full_env, cwd=runtime_dir, timeout=20)
+    return subprocess.run(
+        ["bash", str(script), *args],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        env=full_env,
+        cwd=runtime_dir,
+        timeout=20,
+    )
 
 
 def render(payload: dict | str, **kwargs) -> subprocess.CompletedProcess[str]:
@@ -151,12 +173,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Render a payload fixture and show widths.")
     parser.add_argument("fixture", help="a file in tests/payloads, e.g. live-2.1.351.json")
     parser.add_argument("--columns", type=int, default=160)
-    parser.add_argument("--loki", default=os.environ.get(
-        "STATUSLINE_LOKI_URL", "http://127.0.0.1:1/unreachable"))
+    parser.add_argument(
+        "--loki", default=os.environ.get("STATUSLINE_LOKI_URL", "http://127.0.0.1:1/unreachable")
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        result = render(load(args.fixture), columns=args.columns, runtime_dir=Path(tmp),
-                        loki_url=args.loki)
+        result = render(
+            load(args.fixture), columns=args.columns, runtime_dir=Path(tmp), loki_url=args.loki
+        )
     limit = args.columns - 4
     for line in result.stdout.splitlines():
         w = width(line)
