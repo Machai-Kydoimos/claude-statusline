@@ -347,8 +347,12 @@ cli_set() {
             | if .show == {} then del(.show) else . end' --args "${ops[@]}" <<< "$base") || return 1
   target=$(readlink -f -- "$cfg_file" 2>/dev/null) || target=$cfg_file   # a link stays one
   mkdir -p -- "${target%/*}" && tmp=$(mktemp -- "$target.XXXXXX") || return 1
-  if [ -f "$target" ]; then chmod --reference="$target" -- "$tmp"; else chmod 644 -- "$tmp"; fi
-  if ! { printf '%s\n' "$new" > "$tmp" && mv -f -- "$tmp" "$target"; }; then
+  # The file keeps its mode (a new one gets 644, not mktemp's 600). cp -p copies the mode on
+  # macOS too, where chmod has no --reference, and writing the new text over the copy keeps it.
+  # chmod's -- goes before the mode: macOS stops reading options at the mode, so a -- after it
+  # names a file.
+  if ! { if [ -f "$target" ]; then cp -p -- "$target" "$tmp"; else chmod -- 644 "$tmp"; fi &&
+         printf '%s\n' "$new" > "$tmp" && mv -f -- "$tmp" "$target"; }; then
     rm -f -- "$tmp"; return 1
   fi
   cfg_text=$new; cfg_parse; PROBLEMS=(); cfg_load; cli_header
