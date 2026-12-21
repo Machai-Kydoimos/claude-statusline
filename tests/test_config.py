@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import stat
 import time
 import urllib.parse
 
@@ -280,6 +281,23 @@ def test_set_keeps_a_linked_file_linked(runtime_dir, tmp_path):
     assert cli(runtime_dir, "--set", "level=lean").returncode == 0
     assert (runtime_dir / "config.json").is_symlink()
     assert json.loads(real.read_text()) == {"layout": "compact", "level": "lean"}
+
+
+def test_set_keeps_the_files_mode(runtime_dir):
+    """The file --set writes takes the old one's mode, quietly, on macOS too, whose chmod has
+    no --reference. A first file is 644, not mktemp's 600."""
+    config = runtime_dir / "config.json"
+    config.write_text('{"layout": "compact"}\n')
+    config.chmod(0o640)
+    result = cli(runtime_dir, "--set", "level=lean")
+    assert result.returncode == 0 and result.stderr == "", result
+    assert json.loads(config.read_text()) == {"layout": "compact", "level": "lean"}
+    assert stat.S_IMODE(config.stat().st_mode) == 0o640
+    config.unlink()
+    result = cli(runtime_dir, "--set", "level=lean")
+    assert result.returncode == 0 and result.stderr == "", result
+    assert stat.S_IMODE(config.stat().st_mode) == 0o644
+    assert not list(runtime_dir.glob("config.json.*"))
 
 
 def test_json_says_what_list_says_for_programs(runtime_dir):
