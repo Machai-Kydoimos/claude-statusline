@@ -61,9 +61,11 @@ request, three times: on the runner's own bash, jq and awk; in a Debian 12 conta
 bash 5.2, jq 1.6 and mawk are the oldest versions the README names; and on macOS, with
 Homebrew's bash and the system's BSD `awk`, `stat`, `sort`, `paste` and `mktemp`, and no
 `flock` or `setsid`. Keep the scripts to what all three accept: jq 1.6, for one, takes no
-jq keyword as a variable name (`$label`), BSD `stat` has no `-c`, and BSD `paste` wants
-`-` for its stdin. Where macOS's `/bin/bash` is 3.2, a test runs the script with it, to
-check that it shows the hint to install bash 5.
+jq keyword as a variable name (`$label`), BSD `stat` has no `-c`, BSD `paste` wants `-`
+for its stdin, and BSD `chmod` has no `--reference`. BSD tools also stop reading options
+at the first operand, so `--` goes before it: `chmod -- 644 file`, not `chmod 644 -- file`.
+Where macOS's `/bin/bash` is 3.2, a test runs the script with it, to check that it shows
+the hint to install bash 5.
 
 A fourth job, `/sl plugin`, installs Claude Code from npm, at the version the workflow pins,
 and runs `claude plugin validate --strict` on the marketplace and the plugin, and
@@ -110,15 +112,32 @@ names it. The CHANGELOG's header says what a major, minor or patch release may c
 
    ```sh
    git tag -a vX.Y.Z -m "claude-statusline X.Y.Z" && git push origin vX.Y.Z
-   gh release create vX.Y.Z --verify-tag --title "claude-statusline X.Y.Z" \
-     --notes "$(awk '/^## /{n++; next} n == 1' CHANGELOG.md)"
-   claude plugin tag mod --push   # only when the plugin's version went up
+   notes=$(tools/release-notes.sh) &&
+     gh release create vX.Y.Z --verify-tag --draft --title "claude-statusline X.Y.Z" \
+       --notes "$notes"
+   gh release view vX.Y.Z           # the draft: check its tag and its notes
+   gh release edit vX.Y.Z --draft=false
+   claude plugin tag mod --push     # only when the plugin's version went up
    tools/install.sh
    ```
 
+The release starts as a draft because a published one is immutable: its tag and assets
+can't change, and deleting it retires the tag's name for good. Change a draft only with
+`gh release edit`, which keeps its tag. An API call that leaves out `tag_name` moves the
+draft to a placeholder tag, `untagged-…`, and publishing then creates that tag.
+`tools/release-notes.sh` prints the newest CHANGELOG entry with each wrapped paragraph and
+list item on one line, because GitHub shows each newline in release notes as a line break.
+
+If `gh release view vX.Y.Z` says `release not found`, the draft has lost its tag:
+`gh release list` shows it on an `untagged-…` tag, and the draft gets its tag back with
+`gh release edit untagged-… --tag vX.Y.Z`. If a release went out on the wrong tag, delete
+the release, then the tag it made, and publish again from a new draft; the wrong tag's
+name can't be used again.
+
 `claude plugin tag` tags the plugin as `statusline-levels--vX.Y.Z`, after checking that its
 manifest and the marketplace entry agree. Release tags are never moved: a fix is a new
-release.
+release. A tag ruleset holds `v*` and `statusline-levels--v*` tags to that: they can be
+created, but not moved or deleted.
 
 ## The README's pictures
 
