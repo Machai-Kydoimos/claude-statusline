@@ -128,6 +128,12 @@ draft to a placeholder tag, `untagged-…`, and publishing then creates that tag
 `tools/release-notes.sh` prints the newest CHANGELOG entry with each wrapped paragraph and
 list item on one line, because GitHub shows each newline in release notes as a line break.
 
+If `gh release view vX.Y.Z` says `release not found`, the draft has lost its tag:
+`gh release list` shows it on an `untagged-…` tag, and the draft gets its tag back with
+`gh release edit untagged-… --tag vX.Y.Z`. If a release went out on the wrong tag, delete
+the release, then the tag it made, and publish again from a new draft; the wrong tag's
+name can't be used again.
+
 `claude plugin tag` tags the plugin as `statusline-levels--vX.Y.Z`, after checking that its
 manifest and the marketplace entry agree. Release tags are never moved: a fix is a new
 release. A tag ruleset holds `v*` and `statusline-levels--v*` tags to that: they can be
