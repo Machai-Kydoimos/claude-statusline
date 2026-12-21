@@ -290,7 +290,11 @@ def test_json_says_what_list_says_for_programs(runtime_dir):
     result = cli(runtime_dir, "--json")
     assert result.returncode == 0 and result.stderr == "", result
     doc = json.loads(result.stdout)
-    assert {k: v for k, v in doc.items() if k not in ("segments", "groups")} == {
+    # The release, as --version and --list's first line name it
+    release = cli(runtime_dir, "--version").stdout
+    assert release == f"claude-statusline {doc['version']}\n"
+    assert cli(runtime_dir, "--list").stdout.startswith(release)
+    assert {k: v for k, v in doc.items() if k not in ("segments", "groups", "version")} == {
         "config": str(runtime_dir / "config.json"), "exists": True,
         "level": "lean", "level_from": "config", "layout": "compact", "layout_from": "level",
         "loki": None, "show": {"money": False, "version": True},

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -19,20 +21,23 @@ ROOT = Path(__file__).resolve().parent.parent
 INSTALL = ROOT / "tools" / "install.sh"
 SCRIPTS = ("statusline.sh", "subagent-statusline.sh")
 FRAGMENT = json.loads((ROOT / "settings-fragment.json").read_text())
+VERSION = re.search(r"^VERSION=(\S+)$", (ROOT / "statusline.sh").read_text(), re.M).group(1)
 
 
-def install(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def install(home: Path, *args: str, script: Path = INSTALL,
+            force: bool = True) -> subprocess.CompletedProcess[str]:
     """install.sh with HOME at `home` and nothing of the caller's Claude Code or XDG setup."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("STATUSLINE_", "CLAUDE_", "XDG_"))}
     env.update(HOME=str(home), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="safe.directory",
                GIT_CONFIG_VALUE_0="*")
-    return subprocess.run(["bash", str(INSTALL), "-f", *args], capture_output=True,
-                          text=True, env=env, cwd=home, timeout=60)
+    return subprocess.run(["bash", str(script), *(["-f"] if force else []), *args],
+                          capture_output=True, text=True, env=env, cwd=home, timeout=60)
 
 
 def test_installs_into_a_claude_folder_not_made_yet(tmp_path):
-    """Before Claude Code's first run there is no ~/.claude; mktemp in it used to fail."""
+    """Before Claude Code's first run there is no ~/.claude; mktemp in it used to fail.
+    What it installed is named by its release and, in a clone, its commit."""
     result = install(tmp_path)
     assert result.returncode == 0, result.stderr
     for name in SCRIPTS:
@@ -40,6 +45,24 @@ def test_installs_into_a_claude_folder_not_made_yet(tmp_path):
         assert installed.read_bytes() == (ROOT / name).read_bytes()
         assert installed.stat().st_mode & stat.S_IXUSR
     assert "runs no status line yet" in result.stderr
+    assert re.search(rf"^statusline\.sh: installed {re.escape(VERSION)} \([0-9a-f]{{7,}}",
+                     result.stdout, re.M), result.stdout
+
+
+def test_installs_from_a_release_download(tmp_path):
+    """A release's "Source code" archive holds every file but .git, so there is no commit
+    to name and no git to ask about uncommitted changes: its release names it, no -f."""
+    copy = tmp_path / f"claude-statusline-{VERSION}"
+    shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(
+        ".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"))
+    home = tmp_path / "home"
+    home.mkdir()
+    result = install(home, script=copy / "tools" / "install.sh", force=False)
+    assert result.returncode == 0, result.stderr
+    assert re.search(rf"^statusline\.sh: installed {re.escape(VERSION)}$", result.stdout,
+                     re.M), result.stdout
+    for name in SCRIPTS:
+        assert (home / ".claude" / name).read_bytes() == (ROOT / name).read_bytes()
 
 
 def test_a_dry_run_changes_nothing(tmp_path):

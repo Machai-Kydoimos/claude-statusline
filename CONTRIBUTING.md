@@ -16,14 +16,15 @@ tools/install.sh -n   # what would change, as a diff per file
 tools/install.sh      # install for every session
 ```
 
-The installer installs only committed versions (`-f` overrides that), and first checks the
-syntax and renders every payload fixture with the default config, since a broken status
-line blanks every session at once. Afterwards it says if the config file is missing or has
-problems, and if `settings.json` runs no status line, or one other than
-`settings-fragment.json`'s (`~/` there matches the home folder spelled out). It keeps each
-file it replaces as `<name>.bak-<date>` and renames the new copy into place rather than
-overwriting the old one, because bash reads a script while running it, and every session
-runs this one every 10 s.
+The installer installs only committed versions (`-f` overrides that), and names what it
+installed by its release and commit; a release download has no `.git`, so it names the
+release alone. It first checks the syntax and renders every payload fixture with the
+default config, since a broken status line blanks every session at once. Afterwards it
+says if the config file is missing or has problems, and if `settings.json` runs no status
+line, or one other than `settings-fragment.json`'s (`~/` there matches the home folder
+spelled out). It keeps each file it replaces as `<name>.bak-<date>` and renames the new
+copy into place rather than overwriting the old one, because bash reads a script while
+running it, and every session runs this one every 10 s.
 
 ## Tests
 
@@ -62,10 +63,16 @@ Homebrew's bash and the system's BSD `awk`, `stat`, `sort`, `paste` and `mktemp`
 `flock` or `setsid`. Keep the scripts to what all three accept: jq 1.6, for one, takes no
 jq keyword as a variable name (`$label`), BSD `stat` has no `-c`, and BSD `paste` wants
 `-` for its stdin. Where macOS's `/bin/bash` is 3.2, a test runs the script with it, to
-check that it shows the hint to install bash 5. The `main` ruleset requires checks by
-their job names, so renaming a job means changing the ruleset too. The mod's
-tests need Claude Code itself, which the runner lacks: run `claude plugin test mod` and
-`claude plugin validate .` before pushing a change to `mod/`.
+check that it shows the hint to install bash 5.
+
+A fourth job, `/sl plugin`, installs Claude Code from npm, at the version the workflow pins,
+and runs `claude plugin validate --strict` on the marketplace and the plugin, and
+`claude plugin test mod`. On a pull request it also fails when `mod/.claude-plugin` or
+`mod/hooks` changed and the plugin's version did not (see [The `/sl` mod](#the-sl-mod)).
+Raise the pin to test a newer Claude Code.
+
+The `main` ruleset requires checks by their job names, so renaming a job means changing
+the ruleset too.
 
 Dependabot (`.github/dependabot.yml`) proposes updates to the pinned actions and to
 `uv.lock` every Monday morning, one PR per update, each tested by CI. Dependabot alerts and
@@ -75,11 +82,43 @@ reported, and fixed by PR, without waiting for Monday.
 ## The `/sl` mod
 
 `mod/` holds `statusline-levels`, and `.claude-plugin/marketplace.json` makes the repository
-its marketplace. `claude plugin validate mod` checks the manifest and type-checks the
-module, `claude plugin test mod` runs its tests (`mod/tests/`) against Claude Code's own
-test kit, and `claude --plugin-dir mod` starts a session with this folder's copy loaded,
-reloaded on every save. A change reaches installed copies only with a new `version` in
-`mod/.claude-plugin/plugin.json`: `claude plugin update` compares versions.
+its marketplace, `machai-kydoimos-statusline`. `claude plugin validate mod` checks the
+manifest and type-checks the module, `claude plugin test mod` runs its tests (`mod/tests/`)
+against Claude Code's own test kit, and `claude --plugin-dir mod` starts a session with this
+folder's copy loaded, reloaded on every save.
+
+A change reaches installed copies only with a new `version` in
+`mod/.claude-plugin/plugin.json`: Claude Code keeps an installed plugin until its version
+changes, however many commits land. So a pull request that changes `mod/.claude-plugin` or
+`mod/hooks` raises the version, which CI checks, and the release that ships it names it in
+its CHANGELOG entry (`statusline-levels 1.1.0`), which the tests check. The plugin's tests
+and `tsconfig.json` reach no user, so a change to them alone needs no new version.
+`engines` in the manifest names the oldest Claude Code the plugin supports. It goes up
+only when the plugin comes to need something newer, which makes it a plugin change like
+any other; CI's pin can move ahead of it.
+
+## Releasing
+
+A release is a tag on `main`, `vX.Y.Z`, and a GitHub release; `VERSION` in `statusline.sh`
+names it. The CHANGELOG's header says what a major, minor or patch release may change.
+
+1. In a pull request, set `VERSION` in `statusline.sh` and add the release's entry at the
+   top of `CHANGELOG.md`, as `## X.Y.Z — YYYY-MM-DD`. If the plugin's version went up since
+   the last release, the entry names it. `tests/test_release.py` checks that the newest
+   entry is `VERSION` and that the CHANGELOG names the plugin's version.
+2. After merging, on an up-to-date `main`:
+
+   ```sh
+   git tag -a vX.Y.Z -m "claude-statusline X.Y.Z" && git push origin vX.Y.Z
+   gh release create vX.Y.Z --verify-tag --title "claude-statusline X.Y.Z" \
+     --notes "$(awk '/^## /{n++; next} n == 1' CHANGELOG.md)"
+   claude plugin tag mod --push   # only when the plugin's version went up
+   tools/install.sh
+   ```
+
+`claude plugin tag` tags the plugin as `statusline-levels--vX.Y.Z`, after checking that its
+manifest and the marketplace entry agree. Release tags are never moved: a fix is a new
+release.
 
 ## The README's pictures
 

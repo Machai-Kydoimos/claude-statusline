@@ -33,6 +33,11 @@
 #
 # `shellcheck statusline.sh` reports nothing, and should keep reporting nothing.
 
+# The release this file belongs to, as CHANGELOG.md names it. --version answers before
+# the bash check below, so a copy can say which release it is under any bash.
+VERSION=1.0.0
+if [ "${1:-}" = --version ]; then printf 'claude-statusline %s\n' "$VERSION"; exit 0; fi
+
 # bash 5 or later, which macOS does not ship (its bash is 3.2). This runs before
 # anything newer is parsed, and says so where it will be read: in the status line,
 # or on stderr for the options below, which /sl shows.
@@ -244,7 +249,7 @@ shown() { decide "$1" "${SEG_TIER[$1]}" "${SEG_LINE[$1]}"; }   # <name>: by its 
 
 # --list and --set: the config from the command line; no payload is read.
 cli_usage() {
-  printf '%s\n' 'usage: statusline.sh --list | --json' \
+  printf '%s\n' 'usage: statusline.sh --list | --json | --version' \
     '       statusline.sh --set name=value...   name: level, layout, loki or a show name;' \
     '                                           name= removes it' >&2
 }
@@ -260,6 +265,7 @@ cli_header() {
 }
 cli_list() {
   local s n tier at now
+  printf 'claude-statusline %s\n' "$VERSION"
   cli_header
   printf '\n%-15s %-8s %-9s %s\n' name line 'shown at' now
   for s in "${SEGMENTS[@]}"; do
@@ -290,14 +296,14 @@ cli_json() {
     if decide "$n" "$tier" "${SEG_LINE[$n]}"; then shown=true; else shown=false; fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "${SEG_LINE[$n]}" "$tier" "$shown" "$DECIDED_BY" \
       "${SEG_NOTE[$n]:-}"
-  done | jq -R -s --arg config "$cfg_file" --arg exists "$exists" --arg level "$level" \
-    --arg level_from "$level_from" --arg layout "$layout" --arg layout_from "$layout_from" \
-    --arg loki "${LOKI_URL:-}" --arg shows "$shows" --arg problems "$listed" \
-    --arg levels "${LEVELS[*]}" --arg lines "${LINE_NAMES[*]:1}" \
+  done | jq -R -s --arg version "$VERSION" --arg config "$cfg_file" --arg exists "$exists" \
+    --arg level "$level" --arg level_from "$level_from" --arg layout "$layout" \
+    --arg layout_from "$layout_from" --arg loki "${LOKI_URL:-}" --arg shows "$shows" \
+    --arg problems "$listed" --arg levels "${LEVELS[*]}" --arg lines "${LINE_NAMES[*]:1}" \
     --arg money "${GROUP[money]}" --arg limits "${GROUP[limits]}" '
     def rows($t): $t | split("\n") | map(select(. != ""));
     def blank: if . == "" then null else . end;
-    { config: $config, exists: ($exists == "1"),
+    { version: $version, config: $config, exists: ($exists == "1"),
       level: $level, level_from: $level_from, layout: $layout, layout_from: $layout_from,
       loki: ($loki | blank),
       show: (rows($shows) | map(split("=") | {key: .[0], value: (.[1] == "true")}) | from_entries),

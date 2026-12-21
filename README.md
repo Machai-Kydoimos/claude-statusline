@@ -80,6 +80,11 @@ cd claude-statusline
 tools/install.sh
 ```
 
+That installs `main`, which CI tests on every change. To install a release instead, check
+out its tag first (`git checkout v1.0.0`), or download its source from the [releases
+page](https://github.com/Machai-Kydoimos/claude-statusline/releases) and run its
+`tools/install.sh`. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
+
 `install.sh` copies `statusline.sh` and `subagent-statusline.sh` into `~/.claude/` (or
 `$CLAUDE_CONFIG_DIR`), after checking that both render their test input, and says what
 else is needed. Then point Claude Code at the script in `~/.claude/settings.json`
@@ -117,7 +122,8 @@ command](#the-sl-command)). At the prompt of a session:
 
 Or from a shell, `claude plugin install statusline-levels --marketplace
 Machai-Kydoimos/claude-statusline`. New sessions have it; `/reload-plugins` adds it to one
-already open.
+already open. It needs Claude Code 2.1.353 or later, and comes from this repository's
+marketplace, `machai-kydoimos-statusline`.
 
 ### Dollar figures from Loki
 
@@ -203,6 +209,7 @@ From a shell:
 ```sh
 ~/.claude/statusline.sh --list                         # every name, the level that shows it, and whether it shows now
 ~/.claude/statusline.sh --set level=lean cache=false   # write the file; name= removes a key
+~/.claude/statusline.sh --version                      # the release installed
 STATUSLINE_LEVEL=lean claude                           # one session's level, over the file's
 ```
 
@@ -281,22 +288,29 @@ In your clone:
 
 ```sh
 git pull && tools/install.sh
-claude plugin marketplace update statusline && claude plugin update statusline-levels@statusline
+claude plugin marketplace update machai-kydoimos-statusline
+claude plugin update statusline-levels@machai-kydoimos-statusline
 ```
 
 `install.sh` keeps each file it replaces as `<name>.bak-<date>`, and moves the new one into
-place by renaming it, so a session never reads a half-written script.
+place by renaming it, so a session never reads a half-written script. `/sl` updates only
+when its version goes up, and new sessions get the update. To stay on a release
+rather than follow `main`, check out its tag in your clone (`git checkout v1.0.0`) before
+`tools/install.sh`, and add the marketplace at that tag:
+`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.0.0`.
+
+Added `/sl` before 1.0.0? Its marketplace was renamed then: see the
+[changelog](CHANGELOG.md#from-before-100) to move it over.
 
 To remove it all: take the `statusLine` and `subagentStatusLine` keys out of
 `~/.claude/settings.json`; delete the scripts and their backups from `~/.claude/`, then
 `~/.config/claude-statusline/` and `~/.local/state/claude-statusline/`; and run
-`claude plugin uninstall statusline-levels@statusline` and
-`claude plugin marketplace remove statusline`.
+`claude plugin marketplace remove machai-kydoimos-statusline`, which uninstalls `/sl` too.
 
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers trying a change, the tests, the golden renders,
-the pictures and capturing a payload.
+the pictures, capturing a payload and making a release.
 
 ## License
 

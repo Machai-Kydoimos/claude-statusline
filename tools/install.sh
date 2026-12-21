@@ -4,14 +4,15 @@
 #
 # usage: tools/install.sh [-n] [-f]
 #   -n  show what would change (a diff per file) and change nothing
-#   -f  install even with uncommitted changes to the scripts
+#   -f  install even with uncommitted changes to the scripts (in a clone; a release
+#       download has no git to ask)
 #
 # Every session runs the installed statusline.sh every 10 s, and bash reads a script
 # while it runs it. So no file is rewritten in place: the new copy is written beside
 # the old one and renamed over it, and a render already running keeps the old file.
 set -euo pipefail
 
-usage() { sed -n '5,7s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '5,8s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 dry=0 force=0
 while getopts nf opt; do
   case $opt in
@@ -27,13 +28,20 @@ dest=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 files=(statusline.sh subagent-statusline.sh)
 cd "$repo"
 
-# Install what a commit holds, so the installed copies can always be traced back
-dirty=$(git status --porcelain -- "${files[@]}")
-if [ -n "$dirty" ] && [ "$force" -eq 0 ]; then
-  printf 'install.sh: uncommitted changes:\n%s\ncommit them first, or use -f\n' "$dirty" >&2
-  exit 1
+# Install what a commit holds, so the installed copies can always be traced back: to their
+# release, and in a clone to their commit too. A release download (the "Source code"
+# archive) has no .git, nor any commit to name; its release says what it holds.
+version=$(sed -n 's/^VERSION=//p' statusline.sh)
+if [ -e .git ]; then
+  dirty=$(git status --porcelain -- "${files[@]}")
+  if [ -n "$dirty" ] && [ "$force" -eq 0 ]; then
+    printf 'install.sh: uncommitted changes:\n%s\ncommit them first, or use -f\n' "$dirty" >&2
+    exit 1
+  fi
+  rev="$version ($(git rev-parse --short HEAD)${dirty:+ + uncommitted changes})"
+else
+  rev=$version
 fi
-rev=$(git rev-parse --short HEAD)${dirty:+ + uncommitted changes}
 
 # A broken status line blanks every session at once, so check first: the syntax, then
 # one render of each payload fixture with scratch state, the default config (not the

@@ -93,3 +93,49 @@ jobs:
           locale
       - run: uv sync --locked
       - run: uv run pytest -v
+
+  plugin:
+    # The /sl plugin, checked by the Claude Code that runs it: from npm, at the version
+    # pinned here. Raise the pin to test a newer Claude Code; plugin.json's engines names
+    # the oldest the plugin supports, and moves only when the plugin needs something newer.
+    # No login: validating and testing a plugin need none.
+    name: /sl plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLAUDE_CODE_VERSION: "2.1.353"
+      DISABLE_AUTOUPDATER: "1"
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Claude Code from npm
+        run: |
+          npm install --prefix "$RUNNER_TEMP/claude-code" --no-fund --no-audit \
+            "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          echo "$RUNNER_TEMP/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: claude --version
+      - name: Validate the marketplace and the plugin
+        run: |
+          claude plugin validate --strict .
+          claude plugin validate --strict mod
+      - name: The plugin's tests
+        run: claude plugin test mod
+      # Claude Code keeps an installed plugin until its version changes, so a change to what
+      # users run, under the same version, would never reach them.
+      - name: A change to the plugin raises its version
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin "$BASE"
+          if git diff --quiet "$BASE" HEAD -- mod/.claude-plugin mod/hooks; then
+            echo "The plugin's manifest and hooks are unchanged."
+            exit 0
+          fi
+          old=$(git show "$BASE:mod/.claude-plugin/plugin.json" | jq -r .version)
+          new=$(jq -r .version mod/.claude-plugin/plugin.json)
+          if [ "$old" = "$new" ]; then
+            echo "::error file=mod/.claude-plugin/plugin.json::The plugin changed, but its version is still $new: raise it, or no installed copy gets the change."
+            exit 1
+          fi
+          echo "The plugin goes from $old to $new."
