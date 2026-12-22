@@ -1,5 +1,8 @@
 # Security
 
+How to report a vulnerability, which versions get fixes, and what the scripts run, read,
+write and send.
+
 ## Reporting
 
 Use GitHub's **private vulnerability reporting**: the *Report a vulnerability* button on

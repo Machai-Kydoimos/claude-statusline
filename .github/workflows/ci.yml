@@ -27,8 +27,8 @@ jobs:
           awk -W version 2>&1 | head -1
           curl --version | head -1
           git --version
-      # pytest, wcwidth and ShellCheck (shellcheck-py) come from uv.lock, so this runs
-      # the versions a local `uv run pytest` does.
+      # pytest and the linters it runs (tests/test_lint.py) come from uv.lock, so this
+      # runs the versions a local `uv run pytest` does.
       - run: uv sync --locked
       - run: uv run pytest -v
 

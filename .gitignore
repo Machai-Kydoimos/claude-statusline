@@ -1,7 +1,10 @@
 # Claude Code per-user, per-project settings (a local statusLine override for testing lives here)
 .claude/settings.local.json
 
-# uv
+# uv, and the caches of what it runs
 .venv/
 __pycache__/
+.mypy_cache/
 .pytest_cache/
+.ruff_cache/
+.rumdl_cache/

@@ -1,10 +1,9 @@
 version: 2
 updates:
   # The repository's two dependency surfaces: the actions that ci.yml pins to full
-  # commit SHAs, and the test tools that uv.lock pins (pytest, wcwidth and
-  # shellcheck-py, with their dependencies). Nothing here ships: the status line
-  # itself is bash and jq, so these updates keep CI current rather than patch a
-  # running program.
+  # commit SHAs, and the test tools and linters that uv.lock pins, with their
+  # dependencies. Nothing here ships: the status line itself is bash and jq, so
+  # these updates keep CI current rather than patch a running program.
   #
   # Weekly, early on Monday, so updates arrive at the start of the week. Each PR
   # runs CI once; /dependabot-audit covers both ecosystems end to end. Dependabot

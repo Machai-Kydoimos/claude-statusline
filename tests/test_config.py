@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
 """The configuration: levels, the compact layout, show keys, Loki's URL, and --list / --set.
 
 Every render gets its own config file (runtime_dir/config.json), so the real one is never
@@ -11,33 +12,45 @@ import re
 import stat
 import time
 import urllib.parse
+from typing import TYPE_CHECKING
 
 import pytest
 
 from goldens import GOLDEN, renders
-from statusline import STATUSLINE, SUMS, load, render, run, visible, width
+from statusline import (
+    DAY,
+    LINES,
+    STATUSLINE,
+    load,
+    printed,
+    render,
+    run,
+    shown,
+    visible,
+    width,
+    with_session,
+)
 
-FIXTURES = ["live-2.1.353.json", "live-2.1.351.json", "startup-2.1.351.json",
-            "docs-example.json"]
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from statusline import FakeLoki, JsonObject, Result
+
+FIXTURES = ["live-2.1.353.json", "live-2.1.351.json", "startup-2.1.351.json", "docs-example.json"]
+
+REFUSED = 2  # --set's exit status for an argument it does not take
 
 
-def live(loki=None):
-    """The live 2.1.353 payload, and a fake Loki that agrees with its cost."""
+def live(loki: FakeLoki | None = None) -> JsonObject:
+    """Load the live 2.1.353 payload, and have a fake Loki, if given, agree with its cost."""
     payload = load("live-2.1.353.json")
     if loki is not None:
-        loki.results = SUMS + [({"w": "session"}, payload["cost"]["total_cost_usd"])]
+        loki.results = with_session(payload["cost"]["total_cost_usd"])
     return payload
 
 
-def shown(payload, runtime_dir, columns=400, **kwargs) -> list[str]:
-    """The lines as the terminal shows them."""
-    result = render(payload, columns=columns, runtime_dir=runtime_dir, **kwargs)
-    assert result.returncode == 0 and result.stderr == "", result
-    return [visible(line) for line in result.stdout.splitlines()]
-
-
-def asked(loki) -> set[str]:
-    """The labelled sums the fake Loki was asked for."""
+def asked(loki: FakeLoki) -> set[str]:
+    """Name the labeled sums the fake Loki was asked for."""
     found: set[str] = set()
     for path in loki.queries:
         query = urllib.parse.parse_qs(urllib.parse.urlparse(path).query).get("query", [""])[0]
@@ -45,68 +58,107 @@ def asked(loki) -> set[str]:
     return found
 
 
-def test_the_full_level_renders_byte_for_byte_as_recorded():
-    """tests/golden.json holds main's renders from before levels existed (5bab313, only its
-    clock made settable). With the defaults, and Loki's URL in the config file, nothing may
-    change. To accept an intended change, see tests/goldens.py."""
+def test_the_full_level_renders_byte_for_byte_as_recorded() -> None:
+    """With the defaults, and Loki's URL in the config file, nothing may change.
+
+    tests/golden.json holds main's renders from before levels existed (5bab313, only its
+    clock made settable). To accept an intended change, see tests/goldens.py.
+    """
     expected = json.loads(GOLDEN.read_text())
     actual = renders()
     assert actual.keys() == expected.keys()
     changed = [case for case in expected if actual[case] != expected[case]]
-    assert not changed, (f"{len(changed)} of {len(expected)} differ; first, {changed[0]}:\n"
-                         f"{expected[changed[0]]!r}\n{actual[changed[0]]!r}")
+    assert not changed, (
+        f"{len(changed)} of {len(expected)} differ; first, {changed[0]}:\n"
+        f"{expected[changed[0]]!r}\n{actual[changed[0]]!r}"
+    )
 
 
 # A segment of each tier, as the live 2.1.353 payload and the fake Loki show it
-SAMPLES = {"ctx ███░░░░░░░ 33% 229k / 1M": 0, "5h:23%(": 0, "today $15.00": 0,
-           "v2.1.353": 1, "$13.87 · $0.41/h": 1, "prompt $1.30": 1,
-           "id:22222222": 2, "⏱ ": 2, "🔥 $3.00/h": 2, "(23% of 1M)": 3}
+SAMPLES = {
+    "ctx ███░░░░░░░ 33% 229k / 1M": 0,
+    "5h:23%(": 0,
+    "today $15.00": 0,
+    "v2.1.353": 1,
+    "$13.87 · $0.41/h": 1,
+    "prompt $1.30": 1,
+    "id:22222222": 2,
+    "⏱ ": 2,
+    "🔥 $3.00/h": 2,
+    "(23% of 1M)": 3,
+}
 
 
-@pytest.mark.parametrize("level, highest", [("lean", 0), ("standard", 1), ("full", 3)])
-def test_a_level_shows_the_tiers_up_to_its_own(level, highest, runtime_dir, loki):
-    text = "\n".join(shown(live(loki), runtime_dir, loki_url=loki.url,
-                           config={"level": level}))
+@pytest.mark.parametrize(("level", "highest"), [("lean", 0), ("standard", 1), ("full", 3)])
+def test_a_level_shows_the_tiers_up_to_its_own(
+    level: str, highest: int, runtime_dir: Path, loki: FakeLoki
+) -> None:
+    """Each sample shows exactly when the level reaches its tier."""
+    text = "\n".join(shown(live(loki), runtime_dir, loki_url=loki.url, config={"level": level}))
     for sample, tier in SAMPLES.items():
         assert (sample in text) == (tier <= highest), (level, sample, text)
 
 
-def test_minimal_is_lean_without_where_and_today_on_one_line(runtime_dir, loki):
-    [line] = shown(live(loki), runtime_dir, columns=166, loki_url=loki.url,
-                   config={"level": "minimal"})
+def test_minimal_is_lean_without_where_and_today_on_one_line(
+    runtime_dir: Path, loki: FakeLoki
+) -> None:
+    """What is left, above all the model, the context and the limits, fits 166 columns."""
+    [line] = shown(
+        live(loki), runtime_dir, columns=166, loki_url=loki.url, config={"level": "minimal"}
+    )
     assert line.startswith("Opus 5.5 · effort:max · 🧠 ┃ ctx ███░░░░░░░ 33% 229k / 1M ┃ 5h:23%(")
-    assert "claude-statusline" not in line and "today" not in line
+    assert "claude-statusline" not in line
+    assert "today" not in line
 
 
-def test_compact_packs_whole_lines_while_they_fit(runtime_dir, loki):
-    """Lean holds only essentials, which never drop, so at any width the packed rows are
-    the four lines in order, split only where they meet; a row with two lines in it fits."""
+def test_compact_packs_whole_lines_while_they_fit(runtime_dir: Path, loki: FakeLoki) -> None:
+    """At any width the packed rows are the four lines in order, split only where they meet.
+
+    Lean makes that exact: it holds only essentials, which never drop. A row with two lines
+    in it fits.
+    """
     payload = live(loki)
-    four = shown(payload, runtime_dir, loki_url=loki.url,
-                 config={"level": "lean", "layout": "lines"})
-    assert len(four) == 4
+    four = shown(
+        payload, runtime_dir, loki_url=loki.url, config={"level": "lean", "layout": "lines"}
+    )
+    assert len(four) == len(LINES)
     for columns in (400, 166, 120, 90, 60):
-        rows = shown(payload, runtime_dir, columns=columns, loki_url=loki.url,
-                     config={"level": "lean"})
+        rows = shown(
+            payload, runtime_dir, columns=columns, loki_url=loki.url, config={"level": "lean"}
+        )
         assert " ┃ ".join(rows) == " ┃ ".join(four), columns
         assert all(width(row) <= columns - 4 for row in rows if " ┃ " in row), (columns, rows)
     assert len(shown(payload, runtime_dir, loki_url=loki.url, config={"level": "lean"})) == 1
 
 
-@pytest.mark.parametrize("config, present, absent", [
-    ({"level": "lean", "show": {"version": True, "cost": True}},
-     ["v2.1.353", "$13.87"], ["id:22222222"]),
-    ({"show": {"cache": False, "duration": False}}, ["v2.1.353"], ["cache 96%", "⏱"]),
-    ({"show": {"money": False}}, ["5h:23%(", "≤"], ["$"]),
-    ({"show": {"money": False, "cost": True}}, ["$13.87"], ["today", "prompt", "🔥"]),
-    ({"show": {"account": False, "5h": True}}, ["5h:23%(", "$6.00"], ["today", "7d:"]),
-    ({"level": "lean", "show": {"account": True, "money": False}}, ["≤"], ["today", "🔥"]),
-    ({"show": {"5h": False, "5h.spend": True}}, ["7d:79%("], ["5h:", "$6.00"]),
-    ({"show": {"5h.allowance": False}}, ["5h:23%(", "$6.00"], ["%/h"]),
-])
-def test_show_keys(config, present, absent, runtime_dir, loki):
-    """A segment's own key wins, then its parent's, then its line's and groups', where
-    false wins, then the level; a detail never shows without its segment."""
+@pytest.mark.parametrize(
+    ("config", "present", "absent"),
+    [
+        (
+            {"level": "lean", "show": {"version": True, "cost": True}},
+            ["v2.1.353", "$13.87"],
+            ["id:22222222"],
+        ),
+        ({"show": {"cache": False, "duration": False}}, ["v2.1.353"], ["cache 96%", "⏱"]),
+        ({"show": {"money": False}}, ["5h:23%(", "≤"], ["$"]),
+        ({"show": {"money": False, "cost": True}}, ["$13.87"], ["today", "prompt", "🔥"]),
+        ({"show": {"account": False, "5h": True}}, ["5h:23%(", "$6.00"], ["today", "7d:"]),
+        ({"level": "lean", "show": {"account": True, "money": False}}, ["≤"], ["today", "🔥"]),
+        ({"show": {"5h": False, "5h.spend": True}}, ["7d:79%("], ["5h:", "$6.00"]),
+        ({"show": {"5h.allowance": False}}, ["5h:23%(", "$6.00"], ["%/h"]),
+    ],
+)
+def test_show_keys(
+    config: dict[str, object],
+    present: list[str],
+    absent: list[str],
+    runtime_dir: Path,
+    loki: FakeLoki,
+) -> None:
+    """A segment's own key wins, then its parent's, then its line's and groups', then the level.
+
+    Between its line and its groups, false wins. A detail never shows without its segment.
+    """
     text = "\n".join(shown(live(loki), runtime_dir, loki_url=loki.url, config=config))
     for sample in present:
         assert sample in text, (config, sample, text)
@@ -114,18 +166,20 @@ def test_show_keys(config, present, absent, runtime_dir, loki):
         assert sample not in text, (config, sample, text)
 
 
-def test_a_hidden_line_takes_its_row_with_it(runtime_dir, loki):
+def test_a_hidden_line_takes_its_row_with_it(runtime_dir: Path, loki: FakeLoki) -> None:
+    """The other lines move up: no blank row is left where it was."""
     lines = shown(live(loki), runtime_dir, loki_url=loki.url, config={"show": {"where": False}})
-    assert len(lines) == 3 and lines[0].startswith("Claude Code statusline development │ ")
+    assert len(lines) == len(LINES) - 1
+    assert lines[0].startswith("Claude Code statusline development │ ")
 
 
-def test_hiding_every_line_prints_nothing_and_still_exits_0(runtime_dir):
-    result = render(live(), columns=200, runtime_dir=runtime_dir, config={"show": dict.fromkeys(
-        ["where", "session", "usage", "account"], False)})
-    assert result.returncode == 0 and result.stdout == "" and result.stderr == ""
+def test_hiding_every_line_prints_nothing_and_still_exits_0(runtime_dir: Path) -> None:
+    """An empty status line is a choice here, not a failure."""
+    assert shown(live(), runtime_dir, config={"show": dict.fromkeys(LINES, False)}) == []
 
 
-def test_a_broken_file_says_so_and_keeps_the_defaults(runtime_dir, loki):
+def test_a_broken_file_says_so_and_keeps_the_defaults(runtime_dir: Path, loki: FakeLoki) -> None:
+    """The warning goes in front of line 1; everything else is as with no file."""
     payload = live(loki)
     default = shown(payload, runtime_dir, loki_url=loki.url)
     broken = shown(payload, runtime_dir, loki_url=loki.url, config="{not json")
@@ -133,64 +187,98 @@ def test_a_broken_file_says_so_and_keeps_the_defaults(runtime_dir, loki):
     assert broken[1:] == default[1:]
 
 
-def test_mistakes_are_named(runtime_dir):
-    lines = shown(live(), runtime_dir, config={
-        "levle": "lean", "layout": "wide", "show": {"cahce": False, "cost": "no"},
-        "loki": True})
+def test_mistakes_are_named(runtime_dir: Path) -> None:
+    """One warning lists them all, each by the key or value that is wrong."""
+    lines = shown(
+        live(),
+        runtime_dir,
+        config={
+            "levle": "lean",
+            "layout": "wide",
+            "show": {"cahce": False, "cost": "no"},
+            "loki": True,
+        },
+    )
     assert lines[0].startswith(
         "⚠ config: unknown key 'levle', unknown layout 'wide', unknown name 'cahce', cost must"
-        " be true or false, loki is not an http(s) URL │ "), lines[0]
+        " be true or false, loki is not an http(s) URL │ "
+    ), lines[0]
 
 
-def test_statusline_level_overrides_the_file_for_one_session(runtime_dir):
+def test_statusline_level_overrides_the_file_for_one_session(runtime_dir: Path) -> None:
+    """The variable wins over the file, unless it names no level: then a warning says so."""
     payload = live()
-    assert "v2.1.353" not in "\n".join(shown(payload, runtime_dir, config={"level": "full"},
-                                             env={"STATUSLINE_LEVEL": "lean"}))
-    lines = shown(payload, runtime_dir, config={"level": "lean"},
-                  env={"STATUSLINE_LEVEL": "loud"})
+    assert "v2.1.353" not in "\n".join(
+        shown(payload, runtime_dir, config={"level": "full"}, env={"STATUSLINE_LEVEL": "lean"})
+    )
+    lines = shown(payload, runtime_dir, config={"level": "lean"}, env={"STATUSLINE_LEVEL": "loud"})
     assert lines[0].startswith("⚠ STATUSLINE_LEVEL: unknown level 'loud' │ ")
-    assert "v2.1.353" not in "\n".join(lines)        # the file's level stands
+    assert "v2.1.353" not in "\n".join(lines)  # the file's level stands
 
 
-def test_without_a_loki_url_line_4_holds_the_limits_alone(runtime_dir, loki):
+def test_without_a_loki_url_line_4_holds_the_limits_alone(
+    runtime_dir: Path, loki: FakeLoki
+) -> None:
     """No URL: no Loki figures, no warning, no request, and no Grafana to link the ID to."""
     payload = live(loki)
-    for kwargs in ({"loki_url": None},                                   # none anywhere
-                   {"loki_url": "", "config": {"loki": loki.url}}):      # turned off
-        result = render(payload, columns=400, runtime_dir=runtime_dir, **kwargs)
+    for loki_url, config in (
+        (None, None),  # none anywhere
+        ("", {"loki": loki.url}),  # one in the file, turned off
+    ):
+        result = render(
+            payload, columns=400, runtime_dir=runtime_dir, loki_url=loki_url, config=config
+        )
         line4 = visible(result.stdout.splitlines()[3])
-        assert re.fullmatch(r"5h:23%\(\S+\) ≤\d+%/h out \S+ │ 7d:79%\(\S+\) ≤[\d.]+%/d out \S+",
-                            line4), line4
+        assert re.fullmatch(
+            r"5h:23%\(\S+\) ≤\d+%/h out \S+ │ 7d:79%\(\S+\) ≤[\d.]+%/d out \S+", line4
+        ), line4
         assert "127.0.0.1" not in result.stdout
     assert loki.queries == []
 
 
-def test_loki_is_asked_only_for_what_shows(runtime_dir, loki):
+def test_loki_is_asked_only_for_what_shows(runtime_dir: Path, loki: FakeLoki) -> None:
+    """A hidden figure's sum is left out of the query, and with none left there is no query."""
     payload = live(loki)
-    render(payload, columns=400, runtime_dir=runtime_dir, loki_url=loki.url,
-           config={"level": "minimal", "show": {"errors": False}})
-    assert loki.queries == []                        # nothing it feeds shows: not asked
-    render(payload, columns=400, runtime_dir=runtime_dir, loki_url=loki.url,
-           config={"level": "lean"})
-    assert asked(loki) == {"today", "err", "session"}   # the session sum checks today's
+    render(
+        payload,
+        columns=400,
+        runtime_dir=runtime_dir,
+        loki_url=loki.url,
+        config={"level": "minimal", "show": {"errors": False}},
+    )
+    assert loki.queries == []  # nothing it feeds shows: not asked
+    render(
+        payload, columns=400, runtime_dir=runtime_dir, loki_url=loki.url, config={"level": "lean"}
+    )
+    assert asked(loki) == {"today", "err", "session"}  # the session sum checks today's
     loki.queries.clear()
     render(payload, columns=400, runtime_dir=runtime_dir, loki_url=loki.url, config={})
     assert asked(loki) == {"today", "h1", "w5h", "w7d", "session", "prompt", "prompt_n", "err"}
 
 
-def test_a_cached_7_day_spend_shows_with_nothing_asked(runtime_dir):
-    """The 7-day sum is reused for a minute. When it is the only Loki figure shown and an
-    old session's self-check runs in the background, nothing is asked, yet it shows."""
+def test_a_cached_7_day_spend_shows_with_nothing_asked(runtime_dir: Path) -> None:
+    """The 7-day sum is reused for a minute, so it can show with nothing asked of Loki.
+
+    That happens when it is the only Loki figure shown and an old session's self-check runs
+    in the background.
+    """
     payload = live()
     reset = payload["rate_limits"]["seven_day"]["resets_at"]
     (runtime_dir / "claude-statusline-w7d").write_text(f"{reset} {int(time.time())} 99.5\n")
-    [line] = shown(payload, runtime_dir, columns=200, loki_url="http://127.0.0.1:1/q",
-                   config={"level": "minimal", "show": {"errors": False, "7d.spend": True}},
-                   env={"STATUSLINE_SESSION_START": str(int(time.time()) - 200 * 86400)})
-    assert "7d:79%(" in line and "$99.50" in line and "telemetry" not in line, line
+    [line] = shown(
+        payload,
+        runtime_dir,
+        columns=200,
+        loki_url="http://127.0.0.1:1/q",
+        config={"level": "minimal", "show": {"errors": False, "7d.spend": True}},
+        env={"STATUSLINE_SESSION_START": str(int(time.time()) - 200 * DAY)},
+    )
+    assert "7d:79%(" in line
+    assert "$99.50" in line
+    assert "telemetry" not in line
 
 
-def test_without_rate_limits_the_cost_is_essential(runtime_dir):
+def test_without_rate_limits_the_cost_is_essential(runtime_dir: Path) -> None:
     """API billing: no limits to watch, so the cost is what counts, and lean shows it."""
     payload = live()
     assert "$13.87" not in "\n".join(shown(payload, runtime_dir, config={"level": "lean"}))
@@ -199,33 +287,43 @@ def test_without_rate_limits_the_cost_is_essential(runtime_dir):
 
 
 @pytest.mark.parametrize("level", ["minimal", "lean", "standard", "full"])
-def test_every_level_renders_every_fixture(level, runtime_dir, loki):
+def test_every_level_renders_every_fixture(level: str, runtime_dir: Path, loki: FakeLoki) -> None:
+    """From 6 columns to 166, each says something, with no warning and no unknown segment."""
     for fixture in FIXTURES:
         payload = load(fixture)
-        loki.results = SUMS + [({"w": "session"}, payload["cost"]["total_cost_usd"])]
+        loki.results = with_session(payload["cost"]["total_cost_usd"])
         for columns in (6, 80, 166):
-            result = render(payload, columns=columns, runtime_dir=runtime_dir,
-                            loki_url=loki.url, config={"level": level})
-            assert result.returncode == 0 and result.stderr == "", (fixture, columns, result)
-            assert result.stdout.strip() and "⚠ config" not in result.stdout, (fixture, columns)
+            result = render(
+                payload,
+                columns=columns,
+                runtime_dir=runtime_dir,
+                loki_url=loki.url,
+                config={"level": level},
+            )
+            assert (result.returncode, result.stderr) == (0, ""), (fixture, columns)
+            assert result.stdout.strip(), (fixture, columns)
+            assert "⚠ config" not in result.stdout, (fixture, columns)
             assert "unregistered" not in result.stdout, (fixture, columns)
 
 
-def test_every_segment_drawn_has_its_name_line_and_tier_in_the_list():
-    """seg names each segment; SEGMENTS lists them for the config and --list. A name it
-    lacks shows as a problem at runtime; this finds one the fixtures never draw."""
+def test_every_segment_drawn_has_its_name_line_and_tier_in_the_list() -> None:
+    """Every `seg` call in the script names a segment that its SEGMENTS list has.
+
+    The config and --list go by that list. A name it lacks shows as a problem at runtime;
+    this finds one the fixtures never draw.
+    """
     src = STATUSLINE.read_text()
-    block = re.search(r"^SEGMENTS=\(\n(.*?)^\)", src, re.S | re.M).group(1)
+    [block] = re.findall(r"^SEGMENTS=\(\n(.*?)^\)", src, re.DOTALL | re.MULTILINE)
     listed = {n: (line, int(t)) for n, line, t in re.findall(r"([\w.]+):(\w+):(\d)", block)}
-    line_of = {"1": "where", "2": "session", "3": "usage", "4": "account"}
-    tiers: dict[str, set] = {}
-    for ln, tier, name in re.findall(r'\bseg ([1-4]) (\S+) ("[^"]+"|[\w.]+) ', src):
-        name = name.strip('"')
+    tiers: dict[str, set[str]] = {}
+    for number, tier, quoted in re.findall(r'\bseg ([1-4]) (\S+) ("[^"]+"|[\w.]+) ', src):
+        name = quoted.strip('"')
         names = [name.replace("${label}", w).replace("$label", w) for w in ("5h", "7d")]
         if name == "$label":
-            names.append("spend")                    # the gateway's limit: no details
+            names.append("spend")  # the gateway's limit: no details
         for n in names if "label" in name else [name]:
-            assert n in listed and listed[n][0] == line_of[ln], (n, ln)
+            assert n in listed, (n, number)
+            assert listed[n][0] == LINES[int(number) - 1], (n, number)
             tiers.setdefault(n, set()).add(tier)
     assert tiers.keys() == listed.keys(), set(listed) ^ set(tiers)
     for n, called in tiers.items():
@@ -233,47 +331,59 @@ def test_every_segment_drawn_has_its_name_line_and_tier_in_the_list():
         assert not literal or listed[n][1] in literal, (n, called, listed[n])
 
 
-def cli(runtime_dir, *args):
+def cli(runtime_dir: Path, *args: str) -> Result:
+    """Run statusline.sh with options, as from a shell: no payload comes in."""
     return run(STATUSLINE, "", columns=100, runtime_dir=runtime_dir, loki_url=None, args=args)
 
 
-def test_set_writes_the_file_and_list_reads_it(runtime_dir):
+def test_set_writes_the_file_and_list_reads_it(runtime_dir: Path) -> None:
+    """The list says which key decided each segment; `name=` takes a key out again."""
     config = runtime_dir / "config.json"
     result = cli(runtime_dir, "--set", "level=lean", "money=false", "version=true")
     assert result.returncode == 0, result.stderr
-    assert json.loads(config.read_text()) == {"level": "lean",
-                                              "show": {"money": False, "version": True}}
+    assert json.loads(config.read_text()) == {
+        "level": "lean",
+        "show": {"money": False, "version": True},
+    }
     assert "level   lean (config) · layout compact · loki none" in result.stdout
     listing = cli(runtime_dir, "--list")
     assert listing.returncode == 0, listing.stderr
-    for row in [r"cost +usage +standard +hidden \(show\.money\) +lean too",
-                r"version +session +standard +shown \(show\.version\)",
-                r"vim +session +lean +shown", r"id +session +full +hidden"]:
-        assert re.search(rf"^{row}$" if "lean too" not in row else rf"^{row}", listing.stdout,
-                         re.M), row
+    for row in [
+        r"cost +usage +standard +hidden \(show\.money\) +lean too",
+        r"version +session +standard +shown \(show\.version\)",
+        r"vim +session +lean +shown",
+        r"id +session +full +hidden",
+    ]:
+        assert re.search(
+            rf"^{row}$" if "lean too" not in row else rf"^{row}", listing.stdout, re.MULTILINE
+        ), row
     cli(runtime_dir, "--set", "money=", "level=")
     assert json.loads(config.read_text()) == {"show": {"version": True}}
     cli(runtime_dir, "--set", "version=")
     assert json.loads(config.read_text()) == {}
 
 
-def test_set_refuses_what_it_cannot_write_and_leaves_the_file(runtime_dir):
+def test_set_refuses_what_it_cannot_write_and_leaves_the_file(runtime_dir: Path) -> None:
+    """A mistaken argument, or a file that is not JSON to start with, changes nothing."""
     config = runtime_dir / "config.json"
     config.write_text('{"level": "standard"}\n')
-    for arg in ["level=huge", "cahce=false", "cache=maybe", "layout=wide", "loki=ftp://x",
-                "nokey"]:
+    for arg in ["level=huge", "cahce=false", "cache=maybe", "layout=wide", "loki=ftp://x", "nokey"]:
         result = cli(runtime_dir, "--set", arg)
-        assert result.returncode == 2 and result.stderr, arg
+        assert result.returncode == REFUSED, arg
+        assert result.stderr, arg
     assert config.read_text() == '{"level": "standard"}\n'
     config.write_text("{not json")
     result = cli(runtime_dir, "--set", "level=lean")
-    assert result.returncode == 1 and "not valid JSON" in result.stderr
+    assert result.returncode == 1
+    assert "not valid JSON" in result.stderr
     assert config.read_text() == "{not json"
     listing = cli(runtime_dir, "--list")
-    assert listing.returncode == 1 and "problems: config: not valid JSON" in listing.stdout
+    assert listing.returncode == 1
+    assert "problems: config: not valid JSON" in listing.stdout
 
 
-def test_set_keeps_a_linked_file_linked(runtime_dir, tmp_path):
+def test_set_keeps_a_linked_file_linked(runtime_dir: Path, tmp_path: Path) -> None:
+    """A config linked into a dotfiles folder is changed there, and stays a link here."""
     real = tmp_path / "dotfiles" / "statusline.json"
     real.parent.mkdir()
     real.write_text('{"layout": "compact"}')
@@ -283,62 +393,100 @@ def test_set_keeps_a_linked_file_linked(runtime_dir, tmp_path):
     assert json.loads(real.read_text()) == {"layout": "compact", "level": "lean"}
 
 
-def test_set_keeps_the_files_mode(runtime_dir):
-    """The file --set writes takes the old one's mode, quietly, on macOS too, whose chmod has
-    no --reference. A first file is 644, not mktemp's 600."""
+def test_set_keeps_the_files_mode(runtime_dir: Path) -> None:
+    """The file --set writes takes the old one's mode; a first file is 644, not mktemp's 600.
+
+    It does so quietly, on macOS too, whose chmod has no --reference.
+    """
+    chosen, first = 0o640, 0o644
     config = runtime_dir / "config.json"
     config.write_text('{"layout": "compact"}\n')
-    config.chmod(0o640)
+    config.chmod(chosen)
     result = cli(runtime_dir, "--set", "level=lean")
-    assert result.returncode == 0 and result.stderr == "", result
+    assert (result.returncode, result.stderr) == (0, "")
     assert json.loads(config.read_text()) == {"layout": "compact", "level": "lean"}
-    assert stat.S_IMODE(config.stat().st_mode) == 0o640
+    assert stat.S_IMODE(config.stat().st_mode) == chosen
     config.unlink()
     result = cli(runtime_dir, "--set", "level=lean")
-    assert result.returncode == 0 and result.stderr == "", result
-    assert stat.S_IMODE(config.stat().st_mode) == 0o644
+    assert (result.returncode, result.stderr) == (0, "")
+    assert stat.S_IMODE(config.stat().st_mode) == first
     assert not list(runtime_dir.glob("config.json.*"))
 
 
-def test_json_says_what_list_says_for_programs(runtime_dir):
-    """--json is --list for programs (the /sl command): the config, and each segment with
-    its line, tier, the level that shows it, whether it shows now and which key decided."""
-    (runtime_dir / "config.json").write_text(json.dumps(
-        {"level": "lean", "show": {"money": False, "version": True, "verison": True}}))
-    result = cli(runtime_dir, "--json")
-    assert result.returncode == 0 and result.stderr == "", result
-    doc = json.loads(result.stdout)
+def test_json_says_what_list_says_for_programs(runtime_dir: Path) -> None:
+    """The /sl command reads --json, which is --list for programs.
+
+    It has the config, and each segment with its line, its tier, the level that shows it,
+    whether it shows now and which key decided.
+    """
+    (runtime_dir / "config.json").write_text(
+        json.dumps({"level": "lean", "show": {"money": False, "version": True, "verison": True}})
+    )
+    doc = json.loads(printed(cli(runtime_dir, "--json")))
     # The release, as --version and --list's first line name it
     release = cli(runtime_dir, "--version").stdout
     assert release == f"claude-statusline {doc['version']}\n"
     assert cli(runtime_dir, "--list").stdout.startswith(release)
     assert {k: v for k, v in doc.items() if k not in ("segments", "groups", "version")} == {
-        "config": str(runtime_dir / "config.json"), "exists": True,
-        "level": "lean", "level_from": "config", "layout": "compact", "layout_from": "level",
-        "loki": None, "show": {"money": False, "version": True},
+        "config": str(runtime_dir / "config.json"),
+        "exists": True,
+        "level": "lean",
+        "level_from": "config",
+        "layout": "compact",
+        "layout_from": "level",
+        "loki": None,
+        "show": {"money": False, "version": True},
         "levels": ["minimal", "lean", "standard", "full"],
         "lines": ["where", "session", "usage", "account"],
-        "problems": ["config: unknown name 'verison'"]}
-    assert doc["groups"] == {"money": ["cost", "prompt", "hour", "today", "5h.spend", "7d.spend"],
-                             "limits": ["5h", "7d", "spend"]}
+        "problems": ["config: unknown name 'verison'"],
+    }
+    assert doc["groups"] == {
+        "money": ["cost", "prompt", "hour", "today", "5h.spend", "7d.spend"],
+        "limits": ["5h", "7d", "spend"],
+    }
     segments = {s["name"]: s for s in doc["segments"]}
-    assert segments["cost"] == {"name": "cost", "line": "usage", "tier": 1, "at": "standard",
-                                "shown": False, "by": "money",
-                                "note": "lean too without rate limits (API billing)"}
-    assert segments["version"]["shown"] and segments["version"]["by"] == "version"
-    assert segments["dir"] == {"name": "dir", "line": "where", "tier": 0, "at": "lean",
-                               "shown": True, "by": None, "note": None}
+    assert segments["cost"] == {
+        "name": "cost",
+        "line": "usage",
+        "tier": 1,
+        "at": "standard",
+        "shown": False,
+        "by": "money",
+        "note": "lean too without rate limits (API billing)",
+    }
+    assert segments["version"]["shown"]
+    assert segments["version"]["by"] == "version"
+    assert segments["dir"] == {
+        "name": "dir",
+        "line": "where",
+        "tier": 0,
+        "at": "lean",
+        "shown": True,
+        "by": None,
+        "note": None,
+    }
     # Row for row, what --list says
     listing = cli(runtime_dir, "--list").stdout
     for name, segment in segments.items():
-        row = re.search(rf"^{re.escape(name)} +(\S+) +(\S+) +(shown|hidden)", listing, re.M)
-        assert row and row.groups() == (segment["line"], segment["at"],
-                                        "shown" if segment["shown"] else "hidden"), name
-    assert len(segments) == len(re.findall(r"^\S+ +(?:where|session|usage|account) ", listing, re.M))
+        row = re.search(rf"^{re.escape(name)} +(\S+) +(\S+) +(shown|hidden)", listing, re.MULTILINE)
+        assert row, name
+        assert row.groups() == (
+            segment["line"],
+            segment["at"],
+            "shown" if segment["shown"] else "hidden",
+        ), name
+    assert len(segments) == len(
+        re.findall(r"^\S+ +(?:where|session|usage|account) ", listing, re.MULTILINE)
+    )
 
 
-def test_json_on_no_config_file_says_so(runtime_dir):
+def test_json_on_no_config_file_says_so(runtime_dir: Path) -> None:
+    """The defaults stand then, and `exists` tells them from a file that says the same."""
     doc = json.loads(cli(runtime_dir, "--json").stdout)
     assert (doc["exists"], doc["level"], doc["level_from"], doc["show"], doc["problems"]) == (
-        False, "full", "default", {}, [])
-
+        False,
+        "full",
+        "default",
+        {},
+        [],
+    )

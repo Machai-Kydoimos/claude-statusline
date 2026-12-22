@@ -10,7 +10,95 @@ testpaths = ["tests"]
 
 [dependency-groups]
 dev = [
+    "mypy>=2.5.0",
     "pytest>=9.2.0",
+    "rich>=15.0.0",
+    "ruff>=0.17.8",
+    "rumdl>=0.4.3",
     "shellcheck-py>=0.12.0.1",
     "wcwidth>=0.9.6",
 ]
+
+# The linters. Every stable rule is on, the opt-in ones and those a new version adds
+# included, and each exception says why. tests/test_lint.py runs them, so CI does too.
+
+[tool.ruff]
+line-length = 100
+src = ["tests"]     # where statusline.py and goldens.py are imported from, by bare name
+
+[tool.ruff.lint]
+select = ["ALL"]    # all but the preview rules, which ruff may change or drop in any release
+ignore = [
+    "COM812",       # the formatter places trailing commas, and warns when this is on too
+    "D203",         # contradicts D211, which wants no blank line before a class docstring
+    "D213",         # contradicts D212, which wants a docstring's summary on its first line
+]
+# Characters the status line and Claude Code print, rather than typos for - x and >
+allowed-confusables = ["−", "×", "❯"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/test_*.py" = ["S101"]                # assert is how a pytest test checks
+# Command-line programs: print is their output, and T201 is after leftover debugging
+"tests/{goldens,statusline}.py" = ["T201"]
+"tools/screenshots.py" = ["T201"]
+
+[tool.mypy]
+files = ["tests", "tools"]
+mypy_path = "tests"         # where tools/screenshots.py finds statusline.py
+python_version = "3.12"     # the oldest that requires-python allows
+strict = true
+# What strict leaves off. disallow_any_expr stays off too: the payloads, the settings and
+# Loki's answers are parsed JSON, and it objects to every value read from them.
+disallow_any_decorated = true
+disallow_any_explicit = true
+disallow_any_unimported = true
+strict_equality_for_none = true
+warn_unreachable = true
+warn_unused_configs = true
+# mypy has no way to say all: these are its opt-in checks as of 2.5, so add a new one here
+enable_error_code = [
+    "deprecated",
+    "exhaustive-match",
+    "explicit-override",
+    "ignore-without-code",
+    "mutable-override",
+    "possibly-undefined",
+    "redundant-expr",
+    "redundant-self",
+    "truthy-bool",
+    "truthy-iterable",
+    "unimported-reveal",
+    "unused-awaitable",
+]
+
+[tool.rumdl]
+enable = ["ALL"]
+flavor = "gfm"
+line-length = 100
+MD051.ignore-case = false           # an anchor in the wrong case may lead nowhere
+MD052.shortcut-syntax = true        # a [reference] with no definition
+MD063.style = "sentence-case"
+MD088.code-blocks = true            # a no-break space breaks a command someone copies
+MD088.normalize-spaces = true
+
+# Names the docs use, each spelled one way outside code
+[tool.rumdl.MD044]
+names = [
+    "Anthropic", "Claude Code", "claude-statusline", "Debian", "Dependabot", "Fedora",
+    "GitHub", "GitLab", "Grafana", "Homebrew", "JSON", "Linux", "Loki", "macOS", "Markdown",
+    "OpenTelemetry", "Python", "ShellCheck", "Ubuntu",
+]
+
+# The docs' code blocks: shell goes through ShellCheck, and JSON has to parse. A block in
+# any other language fails until it is listed here, with a tool or, like text, without one.
+[tool.rumdl.code-block-tools]
+enabled = true
+on-missing-language-definition = "fail"
+on-missing-language-tag = "fail"
+on-missing-tool-binary = "fail"
+on-unknown-language-tag = "fail"
+
+[tool.rumdl.code-block-tools.languages]
+json = { lint = ["jq"] }
+shell = { lint = ["shellcheck"] }
+text = { enabled = false }

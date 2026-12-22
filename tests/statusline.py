@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
 """Run the status line scripts the way Claude Code runs them, and measure what they print.
 
 Claude Code pipes the session JSON to the command's stdin, sets COLUMNS and LINES, and draws
@@ -15,13 +16,31 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack, override
 
 from wcwidth import wcswidth
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+# A JSON object as parsed: a session's payload, or a settings file. The tests reach into one
+# and change it freely, so what it holds stays untyped: the one Any written out here.
+type JsonObject = dict[str, Any]  # type: ignore[explicit-any]
+# What Loki answers: each sum's labels, `w` naming the sum, and its value.
+type Sums = list[tuple[dict[str, str], float]]
+type Result = subprocess.CompletedProcess[str]
 
 ROOT = Path(__file__).resolve().parent.parent
 PAYLOADS = Path(__file__).resolve().parent / "payloads"
 STATUSLINE = ROOT / "statusline.sh"
 SUBAGENT_STATUSLINE = ROOT / "subagent-statusline.sh"
+
+# The status line's four lines, by their names in the config.
+LINES = ("where", "session", "usage", "account")
+
+MINUTE = 60
+HOUR = 60 * MINUTE
+DAY = 24 * HOUR
 
 # The only escapes Claude Code draws in a status line: SGR styles and OSC 8 links.
 ESCAPES = re.compile(r"\x1b\[[0-9;:]*m|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)")
@@ -35,9 +54,8 @@ TIME_FIELDS = (
     ("rate_limits", "spend_limit", "resets_at"),
 )
 
-
-# What a fake Loki answers: labelled sums as statusline.sh's one query asks for them.
-SUMS = [
+# What a fake Loki answers: labeled sums as statusline.sh's one query asks for them.
+SUMS: Sums = [
     ({"w": "today", "query_source": "repl_main_thread"}, 10.5),
     ({"w": "today", "query_source": "sdk"}, 2.25),
     ({"w": "today", "query_source": "agent:custom"}, 1.5),
@@ -53,29 +71,39 @@ SUMS = [
 ]
 
 
+def with_session(cost: float) -> Sums:
+    """Add the session's own sum to SUMS; line 4 trusts Loki when it matches line 3's cost."""
+    return [*SUMS, ({"w": "session"}, cost)]
+
+
 class FakeLoki:
-    """Answers every query the way Loki's instant query does, from `results`: a list of
-    (labels, value) pairs, `w` naming the sum each belongs to. Any path answers, so a URL
-    shaped like Grafana's datasource proxy works too."""
+    """Answer every query from `results`, the way Loki's instant query does.
+
+    Any path answers, so a URL shaped like Grafana's datasource proxy works too. `queries`
+    keeps each path asked for.
+    """
 
     def __init__(self) -> None:
-        self.results: list[tuple[dict[str, str], float]] = []
+        """Start serving on a free local port, with no results yet."""
+        self.results: Sums = []
         self.queries: list[str] = []
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:  # noqa: N802 (http.server's name)
+            def do_GET(self) -> None:
                 fake.queries.append(self.path)
-                body = json.dumps({"status": "success", "data": {
-                    "resultType": "vector",
-                    "result": [{"metric": labels, "value": [0, str(value)]}
-                               for labels, value in fake.results]}}).encode()
+                result = [
+                    {"metric": labels, "value": [0, str(value)]} for labels, value in fake.results
+                ]
+                data = {"resultType": "vector", "result": result}
+                body = json.dumps({"status": "success", "data": data}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 
+            @override
             def log_message(self, *args: object) -> None:
                 pass
 
@@ -84,46 +112,93 @@ class FakeLoki:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
 
-def load(name: str, now: float | None = None) -> dict:
-    """A payload fixture, its epoch-second fields moved so each stands as far from now as it
-    stood from the moment of capture (the script reads the clock itself)."""
+def load(name: str, now: float | None = None) -> JsonObject:
+    """Load a payload fixture, its epoch-second fields moved to the present.
+
+    Each then stands as far from now as it stood from the moment of capture, since the
+    script reads the clock itself.
+    """
     doc = json.loads((PAYLOADS / name).read_text())
-    payload = doc["payload"]
+    payload: JsonObject = doc["payload"]
     shift = int((time.time() if now is None else now) - doc["captured_at"])
-    for path in TIME_FIELDS:
-        node = payload
-        for key in path[:-1]:
+    for *parents, field in TIME_FIELDS:
+        node: object = payload
+        for key in parents:
             node = node.get(key) if isinstance(node, dict) else None
-        if isinstance(node, dict) and isinstance(node.get(path[-1]), int | float):
-            node[path[-1]] += shift
+        if isinstance(node, dict) and isinstance(node.get(field), int | float):
+            node[field] += shift
     return payload
 
 
 def visible(line: str) -> str:
-    """The text of a line as the terminal shows it."""
+    """Return the text of a line as the terminal shows it."""
     return ESCAPES.sub("", line)
 
 
 def width(line: str) -> int:
-    """Terminal columns a line occupies."""
+    """Count the terminal columns a line occupies."""
     return wcswidth(visible(line))
 
 
-def run(script: Path, stdin: str, *, columns: int, runtime_dir: Path,
-        loki_url: str | None = "http://127.0.0.1:1/unreachable",
-        config: dict | str | None = None, args: tuple[str, ...] = (),
-        env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def command(
+    *argv: str | Path,
+    stdin: str | None = None,
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
+    timeout: float = 20,
+) -> Result:
+    """Run a command to its end and capture what it prints.
+
+    A failing status is the caller's to judge, since some tests are there to see one.
+    """
+    return subprocess.run(  # noqa: S603 (the one call: every command is this repository's own)
+        argv,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=cwd,
+        timeout=timeout,
+    )
+
+
+def printed(result: Result) -> str:
+    """Return what a run printed, or raise if it failed or wrote to stderr."""
+    if result.returncode or result.stderr:
+        message = f"the run failed: {result}"
+        raise RuntimeError(message)
+    return result.stdout
+
+
+class Setup(TypedDict, total=False):
+    """What a run can be given besides its width and folder; `run` has the defaults."""
+
+    loki_url: str | None
+    config: Mapping[str, object] | str | None
+    args: tuple[str, ...]
+    env: Mapping[str, str]
+
+
+def run(
+    script: Path, stdin: str, *, columns: int, runtime_dir: Path, **setup: Unpack[Setup]
+) -> Result:
     """Run a status line script with an isolated runtime, cache, state dir, config and Loki.
 
     The config file is runtime_dir/config.json, written from `config` when given; the real
-    one is never read. loki_url=None leaves STATUSLINE_LOKI_URL unset, so the file's "loki"
-    applies. No STATUSLINE_* variable comes in from the environment the tests run in."""
+    one is never read. `loki_url` sets STATUSLINE_LOKI_URL, by default to an address where
+    nothing answers; None leaves the variable unset, so the file's "loki" applies. `args`
+    go to the script, and `env` over its environment, into which no STATUSLINE_* variable
+    comes from the one the tests run in.
+    """
     cache = runtime_dir / "cache"
     cache.mkdir(exist_ok=True)
     config_file = runtime_dir / "config.json"
+    config = setup.get("config")
     if config is not None:
         config_file.write_text(config if isinstance(config, str) else json.dumps(config))
-    full_env = {
+    loki_url = setup.get("loki_url", "http://127.0.0.1:1/unreachable")
+    env = {
         **{k: v for k, v in os.environ.items() if not k.startswith("STATUSLINE_")},
         "COLUMNS": str(columns),
         "LINES": "40",
@@ -132,16 +207,24 @@ def run(script: Path, stdin: str, *, columns: int, runtime_dir: Path,
         "XDG_STATE_HOME": str(runtime_dir / "state"),
         "STATUSLINE_CONFIG": str(config_file),
         **({} if loki_url is None else {"STATUSLINE_LOKI_URL": loki_url}),
-        **(env or {}),
+        **setup.get("env", {}),
     }
-    return subprocess.run(["bash", str(script), *args], input=stdin, capture_output=True,
-                          text=True, env=full_env, cwd=runtime_dir, timeout=20)
+    return command("bash", script, *setup.get("args", ()), stdin=stdin, env=env, cwd=runtime_dir)
 
 
-def render(payload: dict | str, **kwargs) -> subprocess.CompletedProcess[str]:
+def render(
+    payload: JsonObject, *, columns: int, runtime_dir: Path, **setup: Unpack[Setup]
+) -> Result:
     """Run statusline.sh on a payload."""
-    stdin = payload if isinstance(payload, str) else json.dumps(payload)
-    return run(STATUSLINE, stdin, **kwargs)
+    return run(STATUSLINE, json.dumps(payload), columns=columns, runtime_dir=runtime_dir, **setup)
+
+
+def shown(
+    payload: JsonObject, runtime_dir: Path, columns: int = 400, **setup: Unpack[Setup]
+) -> list[str]:
+    """Render a payload, and return its lines as the terminal shows them."""
+    result = render(payload, columns=columns, runtime_dir=runtime_dir, **setup)
+    return [visible(line) for line in printed(result).splitlines()]
 
 
 if __name__ == "__main__":
@@ -151,12 +234,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Render a payload fixture and show widths.")
     parser.add_argument("fixture", help="a file in tests/payloads, e.g. live-2.1.351.json")
     parser.add_argument("--columns", type=int, default=160)
-    parser.add_argument("--loki", default=os.environ.get(
-        "STATUSLINE_LOKI_URL", "http://127.0.0.1:1/unreachable"))
+    parser.add_argument(
+        "--loki", default=os.environ.get("STATUSLINE_LOKI_URL", "http://127.0.0.1:1/unreachable")
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        result = render(load(args.fixture), columns=args.columns, runtime_dir=Path(tmp),
-                        loki_url=args.loki)
+        result = render(
+            load(args.fixture), columns=args.columns, runtime_dir=Path(tmp), loki_url=args.loki
+        )
     limit = args.columns - 4
     for line in result.stdout.splitlines():
         w = width(line)
