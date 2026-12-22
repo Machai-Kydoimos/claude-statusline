@@ -367,7 +367,15 @@ def test_set_refuses_what_it_cannot_write_and_leaves_the_file(runtime_dir: Path)
     """A mistaken argument, or a file that is not JSON to start with, changes nothing."""
     config = runtime_dir / "config.json"
     config.write_text('{"level": "standard"}\n')
-    for arg in ["level=huge", "cahce=false", "cache=maybe", "layout=wide", "loki=ftp://x", "nokey"]:
+    for arg in [
+        "level=huge",
+        "cahce=false",
+        "cache=maybe",
+        "layout=wide",
+        "layout=lines compact",
+        "loki=ftp://x",
+        "nokey",
+    ]:
         result = cli(runtime_dir, "--set", arg)
         assert result.returncode == REFUSED, arg
         assert result.stderr, arg
@@ -380,6 +388,17 @@ def test_set_refuses_what_it_cannot_write_and_leaves_the_file(runtime_dir: Path)
     listing = cli(runtime_dir, "--list")
     assert listing.returncode == 1
     assert "problems: config: not valid JSON" in listing.stdout
+
+
+def test_set_takes_every_layout_that_json_lists(runtime_dir: Path) -> None:
+    """The /sl command offers the layouts --json names, so the script has to know them all."""
+    layouts = json.loads(printed(cli(runtime_dir, "--json")))["layouts"]
+    for layout in layouts:
+        assert f" · layout {layout} · " in printed(cli(runtime_dir, "--set", f"layout={layout}"))
+        doc = json.loads(printed(cli(runtime_dir, "--json")))
+        assert (doc["layout"], doc["layout_from"], doc["problems"]) == (layout, "config", [])
+    listing = printed(cli(runtime_dir, "--list"))
+    assert all(f"{layout}: " in listing for layout in layouts), listing
 
 
 def test_set_keeps_a_linked_file_linked(runtime_dir: Path, tmp_path: Path) -> None:
@@ -437,6 +456,7 @@ def test_json_says_what_list_says_for_programs(runtime_dir: Path) -> None:
         "loki": None,
         "show": {"money": False, "version": True},
         "levels": ["minimal", "lean", "standard", "full"],
+        "layouts": ["lines", "compact", "columns"],
         "lines": ["where", "session", "usage", "account"],
         "problems": ["config: unknown name 'verison'"],
     }

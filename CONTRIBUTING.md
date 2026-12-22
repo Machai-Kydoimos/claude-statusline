@@ -29,7 +29,7 @@ running it, and every session runs this one every 10 s.
 ## Tests
 
 ```sh
-uv run pytest                                                       # all checks, ~50 s
+uv run pytest                                                       # all checks, ~40 s
 uv run python tests/statusline.py live-2.1.353.json --columns 120   # one render, with line widths
 ```
 

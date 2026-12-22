@@ -8,9 +8,9 @@
 A status line for [Claude Code](https://code.claude.com/docs/en/statusline) that answers
 four questions at a glance: where you are, which session this is, how the session is going,
 and how close you are to your usage limits. It shows as much as you ask for, from one line
-to four, set from Claude Code's prompt with `/sl` or in a config file, and fits any terminal
-width by dropping its least useful parts first. It is Bash and jq, with optional dollar
-figures from Claude Code's own telemetry.
+to four, or the four side by side as columns, set from Claude Code's prompt with `/sl` or in
+a config file. It fits any terminal width by dropping its least useful parts first. It is
+Bash and jq, with optional dollar figures from Claude Code's own telemetry.
 
 An unofficial project, not affiliated with Anthropic.
 
@@ -47,10 +47,10 @@ Each line answers one question:
    Code itself, so they show without it.
 
 Claude Code 2.1.353 sends all the rest; a version that sends less gets the segments it has
-data for. A mistake in the configuration shows as a warning at the start of line 1,
-with the defaults in force, and a Loki that does not answer shows as a warning on line 4,
-with the limits still there: the status line is never left blank. A render takes about
-30 ms on a desktop, or 60 ms with Loki.
+data for. A mistake in the configuration shows as a warning at the start of line 1, or above
+the columns, with the defaults in force, and a Loki that does not answer shows as a warning
+on line 4, with the limits still there: the status line is never left blank. A render takes
+about 30 ms on a desktop, or 60 ms with Loki.
 
 ### Fitting the width
 
@@ -193,7 +193,7 @@ level, except line 4's Loki figures:
 | Key | Values |
 | --- | --- |
 | `level` | `lean` shows tier 0, `standard` tiers 0–1, `full` every tier (the default). `minimal` is `lean` without the where line and today. |
-| `layout` | `lines`, one per question, or `compact`: the lines packed into as few as fit, with `┃` between them. `lean` and `minimal` are compact unless this says otherwise. |
+| `layout` | `lines`, one per question; `compact`, the lines packed into as few as fit, with `┃` between them; or `columns`, the lines side by side (see [Columns](#columns)). Unless this says otherwise, `lean` and `minimal` are compact and the other levels lines. |
 | `show` | `true` or `false` for a name, whatever the level: a line (`where`, `session`, `usage`, `account`), a group (`money`: every dollar figure; `limits`: the 5-hour, 7-day and spend limits), a segment (`cache`), or a segment's detail (`5h.spend`). |
 | `loki` | the Loki query endpoint that line 4 sums. Without it, those figures are left out. Through Grafana's datasource proxy, line 2's session ID also links to that Grafana. |
 
@@ -222,6 +222,26 @@ STATUSLINE_LEVEL=lean claude                           # one session's level, ov
 
 A change shows at the status line's next refresh: within 10 seconds with
 `refreshInterval: 10`.
+
+### Columns
+
+![The columns layout at 132 columns: four columns, for the directory, the session, its usage
+and the account, with their separators lined up. Standard takes five rows and full
+six](docs/columns.svg)
+
+With `"layout": "columns"`, the lines stand side by side: a column per question, a segment to
+a row. It suits `standard` and `full` in a terminal about 120 columns wide or more:
+
+- **It shows more.** Lines leave space empty beside the short ones. At 132 columns, the full
+  level leaves out 8 of this session's segments as lines and 1 as columns.
+- **It takes a row or two more,** usually four to six where lines take four. `lean` and
+  `minimal` would be mostly blank cells, so `compact` suits them better.
+
+Columns have to fit the terminal's height too: they take up to a sixth of its rows, or four
+if that is more. A segment too wide for its column first moves its details to the row below,
+as today's breakdown does above. Then the highest tier drops, as it does from lines. The
+essentials alone need 105 to 130 columns, depending on the names and on any warning; in a
+narrower terminal, the level's own layout shows instead.
 
 ## The /sl command
 

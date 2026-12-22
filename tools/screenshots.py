@@ -219,8 +219,11 @@ class Demo:
             "/api/datasources/proxy/uid/loki/loki/api/v1/query"
         )
 
-    def lines(self, level: str, columns: int) -> list[Text]:
-        """Render the session, and return its lines in color, without their links."""
+    def lines(self, level: str, columns: int, **config: str) -> list[Text]:
+        """Render the session, and return its lines in color, without their links.
+
+        `config` adds keys to the config file, such as layout="columns".
+        """
         runtime = Path(tempfile.mkdtemp(dir=self.scratch))
         result = run(
             STATUSLINE,
@@ -228,7 +231,7 @@ class Demo:
             columns=columns,
             runtime_dir=runtime,
             loki_url=None,
-            config={"level": level, "loki": self.url},
+            config={"level": level, "loki": self.url, **config},
             env={
                 "HOME": str(self.home),
                 "STATUSLINE_NOW": str(NOW),
@@ -303,6 +306,17 @@ def main() -> None:
                 [
                     terminal(demo.lines(level, 120), 120, level, descriptions[level])
                     for level in LEVELS
+                ],
+            )
+
+            # The lines as columns, at the first picture's width and the levels they suit
+            save(
+                "columns",
+                "claude-statusline: the columns layout, at 132 columns",
+                132,
+                [
+                    terminal(demo.lines(level, 132, layout="columns"), 132, level)
+                    for level in ("standard", "full")
                 ],
             )
 

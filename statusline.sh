@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Claude Code status line script
-# Receives JSON via stdin; outputs up to four lines, one question each, as the
-# configuration below selects (by default all of it, Loki's figures given a Loki):
+# Receives JSON via stdin; outputs up to four lines, one question each, or the same
+# four as columns, as the configuration below selects (by default all of it as lines,
+# Loki's figures given a Loki):
 #   1: where     — working directory (+ added dirs; the project, when outside it) · repo ·
 #                  git branch, dirty, ahead/behind · worktree (+ the branch it came
 #                  from) · PR/MR
@@ -24,7 +25,8 @@
 # and the line rebuilt, so overflow eats the least valuable segment rather than
 # truncating whatever happens to be last. A glued segment (seg's 6th argument)
 # joins the one before it with a space instead of a separator: a detail that drops
-# on its own, so its tier is never below its anchor's. The config's level shows the
+# on its own, so its tier is never below its anchor's. Columns drop by tier too, to
+# fit the terminal's height as well (see emit_columns). The config's level shows the
 # tiers up to its own, and its "show" turns named segments on or off (Configuration).
 #
 # Source and history: https://github.com/Machai-Kydoimos/claude-statusline, whose git
@@ -35,7 +37,7 @@
 
 # The release this file belongs to, as CHANGELOG.md names it. --version answers before
 # the bash check below, so a copy can say which release it is under any bash.
-VERSION=1.0.0
+VERSION=1.1.0
 if [ "${1:-}" = --version ]; then printf 'claude-statusline %s\n' "$VERSION"; exit 0; fi
 
 # bash 5 or later, which macOS does not ship (its bash is 3.2). This runs before
@@ -90,8 +92,10 @@ fi
 # level   lean shows tier 0, standard tiers 0-1, full every tier (the default); minimal
 #         is lean without the where line and today. STATUSLINE_LEVEL, set where Claude
 #         Code starts, overrides it for that session: STATUSLINE_LEVEL=lean claude
-# layout  lines, one per question, or compact: the lines packed into as few as fit, ┃
-#         between them. Lean and minimal are compact unless this says otherwise.
+# layout  lines, one per question; compact: the lines packed into as few as fit, ┃
+#         between them; or columns: the lines side by side, a segment to a row. Unless
+#         this says otherwise, lean and minimal are compact and the rest lines, and so
+#         they are where the terminal is too narrow for columns.
 # show    true or false for a line (where, session, usage, account), a group of
 #         segments across lines (money, limits), a segment or a segment's detail
 #         ("5h.spend"), whatever the level. A segment's own key decides, else its
@@ -127,6 +131,7 @@ LINE_NAMES=(- where session usage account)
 declare -A GROUP=([money]="cost prompt hour today 5h.spend 7d.spend" [limits]="5h 7d spend")
 LEVELS=(minimal lean standard full)
 declare -A LEVEL_TIER=([minimal]=0 [lean]=0 [standard]=1 [full]=3)
+LAYOUTS=(lines compact columns)
 declare -A LEVEL_LAYOUT=([minimal]=compact [lean]=compact [standard]=lines [full]=lines)
 declare -A LEVEL_SHOW=([minimal]="where=false today=false")
 declare -A SEG_LINE=() SEG_TIER=() SHOW=()
@@ -167,6 +172,7 @@ cfg_parse() {   # the file's text → cfg_* (a render gets them from its payload
 known() {       # <name>: a segment, a group or a line
   [ -n "${SEG_TIER[$1]+x}${GROUP[$1]+x}" ] || [[ " ${LINE_NAMES[*]:1} " == *" $1 "* ]]
 }
+is_layout() { [[ $1 =~ ^[a-z]+$ && " ${LAYOUTS[*]} " == *" $1 "* ]]; }
 # cfg_* → level, MAX_TIER, layout, SHOW and LOKI_URL. Whatever is wrong goes to PROBLEMS,
 # which lead line 1: a broken file shows the defaults and says so, never a blank line.
 PROBLEMS=()
@@ -187,10 +193,9 @@ cfg_load() {
   fi
   MAX_TIER=${LEVEL_TIER[$level]}
   layout=${cfg_layout:-${LEVEL_LAYOUT[$level]}}
-  case $layout in
-    lines|compact) ;;
-    *) probs+=("unknown layout '${layout}'"); layout=${LEVEL_LAYOUT[$level]} ;;
-  esac
+  if ! is_layout "$layout"; then
+    probs+=("unknown layout '${layout}'"); layout=${LEVEL_LAYOUT[$level]}
+  fi
   SHOW=()
   read -ra kvs <<< "${LEVEL_SHOW[$level]:-} ${cfg_show:-}"
   for kv in "${kvs[@]}"; do
@@ -282,6 +287,8 @@ cli_list() {
   printf '\ngroups  money: %s\n        limits: %s\n' "${GROUP[money]}" "${GROUP[limits]}"
   printf 'levels  minimal: lean without where and today, compact · lean: tier 0, compact\n'
   printf '        standard: tiers 0-1 · full: every tier\n'
+  printf 'layouts lines: one per question · compact: packed into as few as fit\n'
+  printf '        columns: the lines side by side, given about 120 columns\n'
   [ "${#PROBLEMS[@]}" -eq 0 ] || { printf '\nproblems: %s\n' "${PROBLEMS[*]}"; return 1; }
 }
 # --list for programs: the config, and each segment with whether it shows and why
@@ -300,6 +307,7 @@ cli_json() {
     --arg level "$level" --arg level_from "$level_from" --arg layout "$layout" \
     --arg layout_from "$layout_from" --arg loki "${LOKI_URL:-}" --arg shows "$shows" \
     --arg problems "$listed" --arg levels "${LEVELS[*]}" --arg lines "${LINE_NAMES[*]:1}" \
+    --arg layouts "${LAYOUTS[*]}" \
     --arg money "${GROUP[money]}" --arg limits "${GROUP[limits]}" '
     def rows($t): $t | split("\n") | map(select(. != ""));
     def blank: if . == "" then null else . end;
@@ -307,7 +315,8 @@ cli_json() {
       level: $level, level_from: $level_from, layout: $layout, layout_from: $layout_from,
       loki: ($loki | blank),
       show: (rows($shows) | map(split("=") | {key: .[0], value: (.[1] == "true")}) | from_entries),
-      levels: ($levels | split(" ")), lines: ($lines | split(" ")),
+      levels: ($levels | split(" ")), layouts: ($layouts | split(" ")),
+      lines: ($lines | split(" ")),
       groups: {money: ($money | split(" ")), limits: ($limits | split(" "))},
       segments: (rows(.) | map(split("\t") | {
         name: .[0], line: .[1], tier: (.[2] | tonumber),
@@ -329,8 +338,8 @@ cli_set() {
     case $k in
       level)  [ -z "$v" ] || [ -n "${LEVEL_TIER[$v]+x}" ] ||
                 { echo "statusline.sh --set: level is minimal, lean, standard or full" >&2; return 2; } ;;
-      layout) case $v in ''|lines|compact) ;;
-                *) echo "statusline.sh --set: layout is lines or compact" >&2; return 2 ;; esac ;;
+      layout) [ -z "$v" ] || is_layout "$v" ||
+                { echo "statusline.sh --set: layout is lines, compact or columns" >&2; return 2; } ;;
       loki)   [ "$v" = false ] && v=""
               [ -z "$v" ] || [[ $v =~ ^https?://[^[:space:]]+$ ]] ||
                 { echo "statusline.sh --set: loki is an http(s) URL, or empty for none" >&2; return 2; } ;;
@@ -404,6 +413,10 @@ DOT="${DIM}·${RESET}"
 # (measured on 2.1.351 and 2.1.353, as the statusline docs say). A statusLine "padding"
 # of p in settings.json takes 2p more; this one sets none.
 LIMIT=$(( ${COLUMNS:-200} - 4 ))
+# Columns trade width for height, so they get a limit there too: a sixth of the
+# terminal, or the four rows that lines take, whichever is more.
+MAX_ROWS=$(( ${LINES:-40} / 6 ))
+[ "$MAX_ROWS" -ge 4 ] || MAX_ROWS=4
 
 # ── Helper: color by percentage (low=green, mid=yellow, high=red) ────────────
 color_by_pct() {
@@ -585,6 +598,95 @@ emit() {
     else out="${out} ${SEP} ${_P[i]}"; fi
   done
   EMIT_OUT=$out EMIT_W=$w
+}
+
+# ── Draw the lines as columns, side by side, its rows as COL_OUT ───────────────
+# Each line becomes a column, a segment to a row with its details beside it, and every
+# cell is padded to its column's widest, so that the separators line up. While they are
+# too tall, the tallest column drops its last segment of the highest tier it has. While
+# they are too wide, the widest row's details move to a row of their own under it, 2
+# columns in, as long as that column may grow; then the highest tier drops, but only from
+# a column's widest row, since dropping from any other gains nothing. Fails when the
+# essentials alone do not fit.
+emit_columns() {
+  # The segments left, line after line; a detail's anchor is the segment it belongs to
+  local -a s_text=() s_wide=() s_tier=() s_col=() s_anchor=() s_cell=()
+  local -a col_w col_h from to        # a column's width and rows; its widest row's ends
+  local -a cell=() cell_w below=()    # by column * 100 + row; anchors with details under them
+  local n i r k wide total tall pick best top out gap
+  for n in 1 2 3 4; do
+    local -n _P="P$n" _W="W$n" _T="T$n" _G="G$n"
+    for i in "${!_P[@]}"; do
+      if (( i && _G[i] )); then s_anchor+=("${s_anchor[-1]}")
+      else s_anchor+=("${#s_anchor[@]}"); fi
+      s_text+=("${_P[i]}") s_wide+=("${_W[i]}") s_tier+=("${_T[i]}") s_col+=("$n")
+    done
+  done
+  while :; do
+    # Measure: a row starts at an anchor, or at the first of the details under one
+    col_w=(0 0 0 0 0) col_h=(0 0 0 0 0) from=() to=() cell_w=() r=-1 wide=0
+    for i in "${!s_text[@]}"; do
+      n=${s_col[i]}
+      if (( s_anchor[i] == i )); then
+        r=$i wide=${s_wide[i]} col_h[n]=$(( col_h[n] + 1 ))
+      elif (( s_anchor[i] == r && below[r] )); then
+        r=$i wide=$(( s_wide[i] + 2 )) col_h[n]=$(( col_h[n] + 1 ))
+      else
+        wide=$(( wide + 1 + s_wide[i] ))
+      fi
+      k=$(( n * 100 + col_h[n] )); s_cell[i]=$k cell_w[k]=$wide
+      if (( wide >= col_w[n] )); then col_w[n]=$wide from[n]=$r to[n]=$i; fi
+    done
+    total=-$SEP_W tall=0
+    for n in 1 2 3 4; do
+      (( col_h[n] )) || continue
+      total=$(( total + col_w[n] + SEP_W ))
+      if (( col_h[n] > tall )); then tall=${col_h[n]}; fi
+    done
+    (( tall > MAX_ROWS || total > LIMIT )) || break
+    pick=-1 best=0
+    if (( tall <= MAX_ROWS )); then    # too wide: details go under, in the widest column first
+      for n in 1 2 3 4; do
+        r=${from[n]:--1}
+        if (( r >= 0 && to[n] > r && s_anchor[r] == r && col_h[n] < MAX_ROWS && col_w[n] > best )); then
+          pick=$r best=${col_w[n]}
+        fi
+      done
+      if (( pick >= 0 )); then below[pick]=1; continue; fi
+    fi
+    top=1                              # else drop: tier 0 never, and the highest first
+    for i in "${!s_text[@]}"; do
+      n=${s_col[i]}
+      if (( tall > MAX_ROWS )); then (( s_anchor[i] == i && col_h[n] == tall )) || continue
+      else (( i >= from[n] && i <= to[n] )) || continue; fi
+      if (( s_tier[i] > top || (s_tier[i] == top && col_w[n] >= best) )); then
+        pick=$i top=${s_tier[i]} best=${col_w[n]}
+      fi
+    done
+    (( pick >= 0 )) || return 1
+    for i in "${!s_text[@]}"; do       # an anchor takes its details with it
+      if (( i == pick || s_anchor[i] == pick )); then unset "s_text[$i]"; fi
+    done
+  done
+  for i in "${!s_text[@]}"; do
+    k=${s_cell[i]}
+    if [ -n "${cell[k]:-}" ]; then cell[k]+=" ${s_text[i]}"
+    elif (( s_anchor[i] == i )); then cell[k]=${s_text[i]}
+    else cell[k]="  ${s_text[i]}"; fi
+  done
+  COL_OUT=()
+  for (( r = 1; r <= tall; r++ )); do
+    # Claude Code trims each row, and a blank first cell with it, which would move the rest
+    # left. A reset ahead of the blanks stops that (measured on 2.1.354).
+    out=$RESET gap=""
+    for n in 1 2 3 4; do
+      (( col_h[n] )) || continue
+      k=$(( n * 100 + r ))
+      out+="${gap}${cell[k]:-}"
+      printf -v gap '%*s %s ' $(( col_w[n] - ${cell_w[k]:-0} )) '' "$SEP"
+    done
+    COL_OUT+=("$out")
+  done
 }
 
 # ── Parse all JSON fields in a single jq call ────────────────────────────────
@@ -1387,13 +1489,26 @@ if [ -f "$UPD_NOTICE" ]; then
 fi
 
 # ── Emit ─────────────────────────────────────────────────────────────────────
-# A config problem leads line 1, whatever the config hides. Each line is then fitted on
-# its own; the compact layout packs consecutive lines into one while they fit.
+# A config problem comes first, whatever the config hides: on a row above the columns, or
+# leading line 1. Columns that do not fit give way to the level's own layout. As lines,
+# each is fitted on its own; the compact layout packs consecutive lines into one while
+# they fit.
+prob="" prob_ren=""
 if [ "${#PROBLEMS[@]}" -gt 0 ]; then
   printf -v prob '%s; ' "${PROBLEMS[@]}"; prob="⚠ ${prob%; }"
+  prob_ren="${BOLD}${FG_YELLOW}${prob}${RESET}"
+fi
+if [ "$layout" = columns ]; then
+  if emit_columns; then
+    [ -z "$prob" ] || COL_OUT=("$prob_ren" "${COL_OUT[@]}")
+    [ "${#COL_OUT[@]}" -eq 0 ] || printf '%s\n' "${COL_OUT[@]}"
+    exit 0
+  fi
+  layout=${LEVEL_LAYOUT[$level]}
+fi
+if [ -n "$prob" ]; then
   text_width "$prob"
-  P1=("${BOLD}${FG_YELLOW}${prob}${RESET}" "${P1[@]}"); W1=("$TEXT_W" "${W1[@]}")
-  T1=(0 "${T1[@]}"); G1=(0 "${G1[@]}")
+  P1=("$prob_ren" "${P1[@]}"); W1=("$TEXT_W" "${W1[@]}"); T1=(0 "${T1[@]}"); G1=(0 "${G1[@]}")
 fi
 out_l=() out_w=()
 for n in 1 2 3 4; do
