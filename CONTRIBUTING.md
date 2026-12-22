@@ -81,7 +81,7 @@ Dependabot (`.github/dependabot.yml`) proposes updates to the pinned actions and
 security updates are switched on for the repository, so a published vulnerability is
 reported, and fixed by PR, without waiting for Monday.
 
-## The `/sl` mod
+## The /sl mod
 
 `mod/` holds `statusline-levels`, and `.claude-plugin/marketplace.json` makes the repository
 its marketplace, `machai-kydoimos-statusline`. `claude plugin validate mod` checks the
@@ -108,6 +108,7 @@ names it. The CHANGELOG's header says what a major, minor or patch release may c
    top of `CHANGELOG.md`, as `## X.Y.Z — YYYY-MM-DD`. If the plugin's version went up since
    the last release, the entry names it. `tests/test_release.py` checks that the newest
    entry is `VERSION` and that the CHANGELOG names the plugin's version.
+
 2. After merging, on an up-to-date `main`:
 
    ```sh

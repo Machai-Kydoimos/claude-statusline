@@ -14,7 +14,7 @@ repository, branch and pull request; the session's name, ID and model; the conte
 cost and prompt cache; this prompt's cost, the 5-hour limit, today's spend and the 7-day
 limit](docs/statusline.svg)
 
-<sub>A made-up session, drawn from the script's own output by `tools/screenshots.py`.</sub>
+*A made-up session, drawn from the script's own output by `tools/screenshots.py`.*
 
 ## What it shows
 
@@ -61,6 +61,9 @@ this prompt and the 5-hour spend go too](docs/widths.svg)
 
 ## Install
 
+The status line is a script to install and a setting that points at it. The `/sl` command
+and the dollar figures are optional, and can come later.
+
 ### Requirements
 
 - bash 5 or later, jq 1.6 or later, git and awk, plus curl for Loki.
@@ -76,8 +79,7 @@ this prompt and the 5-hour spend go too](docs/widths.svg)
 
 ```sh
 git clone https://github.com/Machai-Kydoimos/claude-statusline.git
-cd claude-statusline
-tools/install.sh
+cd claude-statusline && tools/install.sh
 ```
 
 That installs `main`, which CI tests on every change. To install a release instead, check
@@ -111,7 +113,7 @@ on Claude Code's PATH, as `brew shellenv` arranges in a terminal. If the status 
 the hint instead, name Homebrew's bash: `"command": "/opt/homebrew/bin/bash
 ~/.claude/statusline.sh"` (`/usr/local/bin/bash` on an Intel Mac).
 
-### Adding `/sl`
+### Adding /sl
 
 `/sl` changes the configuration from Claude Code's prompt (see [The `/sl`
 command](#the-sl-command)). At the prompt of a session:
@@ -129,7 +131,7 @@ marketplace, `machai-kydoimos-statusline`.
 
 Line 4's dollar figures and API errors, and line 2's link, come from the events Claude Code
 exports with OpenTelemetry, kept in a Loki. The simplest Loki is the
-[grafana/otel-lgtm](https://github.com/grafana/docker-otel-lgtm) image, which bundles an
+[`grafana/otel-lgtm`](https://github.com/grafana/docker-otel-lgtm) image, which bundles an
 OpenTelemetry collector, Loki and Grafana:
 
 ```sh
@@ -207,7 +209,7 @@ Without rate limits in the payload (API billing), the session cost counts as ess
 From a shell:
 
 ```sh
-~/.claude/statusline.sh --list                         # every name, the level that shows it, and whether it shows now
+~/.claude/statusline.sh --list                         # every name, its level, and if it shows now
 ~/.claude/statusline.sh --set level=lean cache=false   # write the file; name= removes a key
 ~/.claude/statusline.sh --version                      # the release installed
 STATUSLINE_LEVEL=lean claude                           # one session's level, over the file's
@@ -216,7 +218,7 @@ STATUSLINE_LEVEL=lean claude                           # one session's level, ov
 A change shows at the status line's next refresh: within 10 seconds with
 `refreshInterval: 10`.
 
-## The `/sl` command
+## The /sl command
 
 ![Claude Code's question dialog opened by /sl: the four levels, each with a line on what
 it shows, the current one marked "(now)", and a fifth option to type
@@ -250,12 +252,15 @@ needs Homebrew's `bin` on that PATH, even where the setting names Homebrew's bas
 
 `subagent-statusline.sh` draws each row of Claude Code's agent panel: name · model and
 effort · tokens (with the share of the context they fill) · tokens per second · elapsed ·
-status │ what the agent is doing. To use it, add this beside `statusLine`:
+status │ what the agent is doing. To use it, add the `subagentStatusLine` key beside
+`statusLine` in `~/.claude/settings.json`:
 
 ```json
-"subagentStatusLine": {
-  "type": "command",
-  "command": "bash ~/.claude/subagent-statusline.sh"
+{
+  "subagentStatusLine": {
+    "type": "command",
+    "command": "bash ~/.claude/subagent-statusline.sh"
+  }
 }
 ```
 

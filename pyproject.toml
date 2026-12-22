@@ -70,3 +70,35 @@ enable_error_code = [
     "unimported-reveal",
     "unused-awaitable",
 ]
+
+[tool.rumdl]
+enable = ["ALL"]
+flavor = "gfm"
+line-length = 100
+MD051.ignore-case = false           # an anchor in the wrong case may lead nowhere
+MD052.shortcut-syntax = true        # a [reference] with no definition
+MD063.style = "sentence-case"
+MD088.code-blocks = true            # a no-break space breaks a command someone copies
+MD088.normalize-spaces = true
+
+# Names the docs use, each spelled one way outside code
+[tool.rumdl.MD044]
+names = [
+    "Anthropic", "Claude Code", "claude-statusline", "Debian", "Dependabot", "Fedora",
+    "GitHub", "GitLab", "Grafana", "Homebrew", "JSON", "Linux", "Loki", "macOS", "Markdown",
+    "OpenTelemetry", "Python", "ShellCheck", "Ubuntu",
+]
+
+# The docs' code blocks: shell goes through ShellCheck, and JSON has to parse. A block in
+# any other language fails until it is listed here, with a tool or, like text, without one.
+[tool.rumdl.code-block-tools]
+enabled = true
+on-missing-language-definition = "fail"
+on-missing-language-tag = "fail"
+on-missing-tool-binary = "fail"
+on-unknown-language-tag = "fail"
+
+[tool.rumdl.code-block-tools.languages]
+json = { lint = ["jq"] }
+shell = { lint = ["shellcheck"] }
+text = { enabled = false }
