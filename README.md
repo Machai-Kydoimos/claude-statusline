@@ -220,6 +220,8 @@ A change shows at the status line's next refresh: within 10 seconds with
 
 ## The /sl command
 
+![The /sl icon: the command over a status line of four colored segments](docs/icon.svg)
+
 ![Claude Code's question dialog opened by /sl: the four levels, each with a line on what
 it shows, the current one marked "(now)", and a fifth option to type
 arguments](docs/sl-picker.svg)

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 1024 1024">
   <!-- The /sl plugin's icon: the command over a status line. CONTRIBUTING.md says how to
        make mod/assets/icon.png from it. The letters are outlines of Adwaita Mono Bold. -->
   <rect width="1024" height="1024" fill="#1e1e1e"/>
