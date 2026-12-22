@@ -273,8 +273,10 @@ Bare `/sl` opens Claude Code's own question dialog over the four levels. Its las
 `/sl` changes nothing itself: it runs the status line script's `--json` and `--set`, so
 the names, the checks and the file stay the script's. The script is the one the
 `statusLine` setting runs, else `~/.claude/statusline.sh`; `STATUSLINE_SCRIPT` names
-another. It runs that script with the first `bash` on Claude Code's PATH, so on macOS it
-needs Homebrew's `bin` on that PATH, even where the setting names Homebrew's bash.
+another. Any `STATUSLINE_*` variable set in that setting's command goes with it, so if a
+`STATUSLINE_CONFIG` there names a config file, that is the file `/sl` changes. `/sl` runs
+the script with the first `bash` on Claude Code's PATH, so on macOS it needs Homebrew's
+`bin` on that PATH, even where the setting names Homebrew's bash.
 
 ## Agent panel rows
 

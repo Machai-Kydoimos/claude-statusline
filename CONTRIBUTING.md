@@ -119,7 +119,7 @@ A change reaches installed copies only with a new `version` in
 `mod/.claude-plugin/plugin.json`: Claude Code keeps an installed plugin until its version
 changes, however many commits land. So a pull request that changes `mod/.claude-plugin` or
 `mod/hooks` raises the version, which CI checks, and the release that ships it names it in
-its CHANGELOG entry (`statusline-levels 1.1.0`), which the tests check. The plugin's tests
+its CHANGELOG entry (`statusline-levels X.Y.Z`), which the tests check. The plugin's tests
 and `tsconfig.json` reach no user, so a change to them alone needs no new version.
 `engines` in the manifest names the oldest Claude Code the plugin supports. It goes up
 only when the plugin comes to need something newer, which makes it a plugin change like

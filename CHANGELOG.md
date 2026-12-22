@@ -20,7 +20,7 @@ What the lines show, and how they look, can change in any release.
 
 ## 1.1.0 — 2026-12-22
 
-A third layout. It ships the `/sl` plugin as statusline-levels 1.1.0.
+A third layout. It ships the `/sl` plugin as statusline-levels 1.1.1.
 
 - **Columns:** `"layout": "columns"` stands the four lines side by side, a segment to a row,
   with the separators lined up. In a terminal about 120 columns wide or more it shows more
@@ -32,6 +32,8 @@ A third layout. It ships the `/sl` plugin as statusline-levels 1.1.0.
 - **Fixed:** a name in Chinese, Japanese or Korean, or with emoji, counted as narrower than it
   is, so its line could end cut off with `…`. One with decomposed accents counted as wider,
   so a segment could drop too soon.
+- **Fixed:** where the `statusLine` command itself sets `STATUSLINE_CONFIG`, `/sl` changed the
+  default config file instead of the one named there, so nothing changed on screen.
 
 ## 1.0.0 — 2026-12-21
 

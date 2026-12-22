@@ -115,14 +115,14 @@ export const register: Register = on => {
 }
 
 async function sl($: EngineInterface, args: string, view: View): Promise<Answer> {
-  const script = await scriptPath($)
-  const isThere = await $.fs.stat(script).then(
+  const script = await findScript($)
+  const isThere = await $.fs.stat(script.path).then(
     found => found.kind === 'file',
     () => false,
   )
   if (!isThere) {
     return answer(
-      `no script at ${script}. Install it (tools/install.sh), or name it in STATUSLINE_SCRIPT.`,
+      `no script at ${script.path}. Install it (tools/install.sh), or name it in STATUSLINE_SCRIPT.`,
     )
   }
   const words = args.split(/\s+/).filter(Boolean)
@@ -418,32 +418,53 @@ function wrap(label: string, words: readonly { width: number; text: string }[], 
 
 // ── The script ───────────────────────────────────────────────────────────────
 
-// STATUSLINE_SCRIPT, else the statusline.sh the statusLine setting runs (here, a
-// project's own copy), else the one tools/install.sh installs
-async function scriptPath($: EngineInterface): Promise<string> {
-  const named = await $.env.get('STATUSLINE_SCRIPT')
-  if (named) return named
+type Script = { path: string; env: Record<string, string> }
+
+// The script is STATUSLINE_SCRIPT, else the statusline.sh the statusLine setting runs
+// (here, a project's own copy), else the one tools/install.sh installs. It runs with the
+// variables that setting's command gives it: were a STATUSLINE_CONFIG there left out, /sl
+// would change a file the status line doesn't read.
+async function findScript($: EngineInterface): Promise<Script> {
   const home = (await $.env.get('HOME')) ?? ''
+  const project = (await $.env.get('CLAUDE_PROJECT_DIR')) || projectDir
+  const expand = (word: string) =>
+    word
+      .replace(/^~(?=\/)/, () => home)
+      .replace(/\$(?:HOME\b|\{HOME\})/g, () => home)
+      .replace(/\$(?:CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR\})/g, () => project)
   const setting = await $.settings.read({ key: 'statusLine' }).catch(() => undefined)
-  const command =
+  const words = shellWords(
     typeof setting === 'object' && setting !== null && 'command' in setting
       ? String((setting as { command: unknown }).command)
-      : ''
-  const word = shellWords(command).find(w => /(^|\/)statusline\.sh$/.test(w))
-  if (word !== undefined) {
-    const project = (await $.env.get('CLAUDE_PROJECT_DIR')) || projectDir
+      : '',
+  )
 
-    return word
-      .replace(/^~(?=\/)/, home)
-      .replace(/\$\{?HOME\}?/g, home)
-      .replace(/\$\{?CLAUDE_PROJECT_DIR\}?/g, project)
+  const env: Record<string, string> = {}
+  for (const word of words) {
+    const [, name, text = ''] = /^(STATUSLINE_\w+|XDG_CONFIG_HOME)=(.*)$/s.exec(word) ?? []
+    if (name === undefined) continue
+    const value = expand(text)
+    // --set makes the folders its file needs, so a path half worked out would leave a stray one
+    if (/[$`]/.test(value)) {
+      throw new Error(
+        `the statusLine command sets ${name} to ${text}, but /sl knows only ~, $HOME and` +
+          ' $CLAUDE_PROJECT_DIR. Write the rest of it out there.',
+      )
+    }
+    env[name] = value
   }
+
+  const named = await $.env.get('STATUSLINE_SCRIPT')
+  if (named) return { path: named, env }
+  const word = words.find(w => /(^|\/)statusline\.sh$/.test(w))
+  if (word !== undefined) return { path: expand(word), env }
   const configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`
 
-  return `${configDir}/statusline.sh`
+  return { path: `${configDir}/statusline.sh`, env }
 }
 
-// A command's words, its quotes taken off: enough to find a script path in it
+// A command's words, its quotes taken off: enough to find a script and its variables in it.
+// The marks between two commands end a word, as a space does.
 function shellWords(command: string): string[] {
   const words: string[] = []
   let word = ''
@@ -461,7 +482,7 @@ function shellWords(command: string): string[] {
     } else if (c === '\\' && i + 1 < command.length) {
       word += command[++i]
       isInWord = true
-    } else if (/\s/.test(c)) {
+    } else if (/[\s;&|]/.test(c)) {
       if (isInWord) words.push(word)
       word = ''
       isInWord = false
@@ -475,18 +496,18 @@ function shellWords(command: string): string[] {
   return words
 }
 
-async function run($: EngineInterface, script: string, args: readonly string[]) {
-  const ran = await $.process.run(['bash', script, ...args], { timeoutMs: 15_000 })
+async function run($: EngineInterface, { path, env }: Script, args: readonly string[]) {
+  const ran = await $.process.run(['bash', path, ...args], { env, timeoutMs: 15_000 })
 
   return { code: ran.exitCode, out: ran.stdout, err: ran.stderr.trim() }
 }
 
-async function read($: EngineInterface, script: string): Promise<Config> {
+async function read($: EngineInterface, script: Script): Promise<Config> {
   const listed = await run($, script, ['--json'])
   if (listed.code === 2) {
-    throw new Error(`${script} predates /sl (it has no --json): install a newer one with tools/install.sh`)
+    throw new Error(`${script.path} predates /sl (it has no --json): install a newer one with tools/install.sh`)
   }
-  if (listed.code !== 0) throw new Error(listed.err || `${script} --json exited ${listed.code}`)
+  if (listed.code !== 0) throw new Error(listed.err || `${script.path} --json exited ${listed.code}`)
 
   return JSON.parse(listed.out) as Config
 }

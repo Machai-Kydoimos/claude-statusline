@@ -64,6 +64,7 @@ type Options = {
 function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exitCode, onAsk }: Options = {}) {
   const cfg: Cfg = JSON.parse(JSON.stringify(start)) as Cfg
   const runs: string[][] = []
+  const envs: Record<string, string>[] = [] // what each run was given beside the session's own
   const asked: { question: string; options: { label: string; description: string }[] }[] = []
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'sl' } }))
@@ -79,6 +80,7 @@ function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exit
   on('process.run', (_, e) => {
     const argv = [...e.argv]
     runs.push(argv)
+    envs.push({ ...e.init?.env })
     if (exitCode !== undefined) return { value: done({ exitCode, stdout: '', stderr: '' }) }
     const [, , mode, ...ops] = argv
     let stdout = ''
@@ -108,7 +110,7 @@ function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exit
     return { result: { questions: e.questions, answers: { [question.question]: pick } } }
   })
 
-  return { runs, asked, cfg }
+  return { runs, envs, asked, cfg }
 }
 
 // /sl as typed at the prompt of a 100-column terminal
@@ -332,6 +334,45 @@ test('finds the project copy the statusLine setting runs', async ($, on) => {
 
   expect([...new Set(runs.map(r => r[1]))]).toEqual(['/work/repo/statusline.sh'])
 })
+
+// Each command with what it gives the script. A variable that isn't the script's is left
+// out, as PATH is here: /sl finds bash on Claude Code's own PATH.
+const GIVES: [command: string, script: string, env: Record<string, string>][] = [
+  [`STATUSLINE_CONFIG=~/alt.json bash ${SCRIPT}`, SCRIPT, { STATUSLINE_CONFIG: '/home/u/alt.json' }],
+  [
+    'export STATUSLINE_CONFIG="$HOME/my config.json"; bash ~/.claude/statusline.sh',
+    SCRIPT,
+    { STATUSLINE_CONFIG: '/home/u/my config.json' },
+  ],
+  [
+    'env STATUSLINE_LEVEL=lean XDG_CONFIG_HOME=${CLAUDE_PROJECT_DIR}/.config bash $CLAUDE_PROJECT_DIR/statusline.sh',
+    '/work/repo/statusline.sh',
+    { STATUSLINE_LEVEL: 'lean', XDG_CONFIG_HOME: '/work/repo/.config' },
+  ],
+  ['PATH=/opt/homebrew/bin:$PATH bash ~/.claude/statusline.sh', SCRIPT, {}],
+]
+for (const [command, script, env] of GIVES) {
+  test(`runs the script as the status line does: ${command}`, async ($, on) => {
+    const { runs, envs } = engine(on, { show: {} }, { command })
+    await $.session.start({ cwd: '/work/repo', surface: 'terminal', isInteractive: true })
+    await $.command.run(typed('lean'))
+
+    expect(runs.map(r => r.slice(1, 3))).toEqual([[script, '--json'], [script, '--set'], [script, '--json']])
+    expect(envs).toEqual([env, env, env])
+  })
+}
+
+// --set makes the folders its file needs, so a path half worked out would leave a stray one
+for (const value of ['$HOMEBREW_PREFIX/sl.json', '$(dirname "$0")/sl.json', '`pwd`/sl.json']) {
+  test(`a config path /sl can't work out stops it: ${value}`, async ($, on) => {
+    const { runs } = engine(on, { show: {} }, { command: `STATUSLINE_CONFIG=${value} bash ${SCRIPT}` })
+    await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+    const said = (await $.command.run(typed('lean'))).text ?? ''
+
+    expect(said).toContain(`sets STATUSLINE_CONFIG to ${value.split(' ')[0]}, `)
+    expect(runs).toEqual([])
+  })
+}
 
 test('says how to fix a missing or too old script', async ($, on) => {
   engine(on, { show: {} }, { isMissing: true })
