@@ -125,6 +125,28 @@ and `tsconfig.json` reach no user, so a change to them alone needs no new versio
 only when the plugin comes to need something newer, which makes it a plugin change like
 any other; CI's pin can move ahead of it.
 
+### The plugin's icon
+
+`mod/assets/icon.png` is drawn from `tools/icon.svg`, so change that one and redraw it:
+
+```sh
+rsvg-convert tools/icon.svg -o mod/assets/icon.png
+```
+
+`rsvg-convert` is in `librsvg2-tools` on Fedora, `librsvg2-bin` on Debian and `librsvg` in
+Homebrew. Only redrawing the icon needs it: the tests and CI don't.
+
+Only a listing in Anthropic's plugin directory shows an icon, and `/sl` isn't listed there: it
+needs `statusline.sh`, which the plugin doesn't carry. No installed copy uses the icon, so it
+sits in `mod/assets`, outside the folders whose changes raise the plugin's version.
+
+The directory takes a square PNG, 512 to 2048 px a side and under 2 MB. Claude Code's
+validator finds the icon but skips its dimensions, so `tests/test_release.py` checks them.
+
+The directory reads the icon once, when the plugin is first saved or submitted in its
+developer portal, and ignores later changes. So before that, settle the icon and name it in
+`plugin.json` as `"icon": "./assets/icon.png"`.
+
 ## Releasing
 
 A release is a tag on `main`, `vX.Y.Z`, and a GitHub release; `VERSION` in `statusline.sh`

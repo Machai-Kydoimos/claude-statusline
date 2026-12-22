@@ -5,6 +5,8 @@ Three things name a release: statusline.sh's VERSION, which --version prints; th
 entry in CHANGELOG.md; and the /sl plugin's version, which the entry that ships it names.
 tools/release-notes.sh makes the notes from the newest entry. CONTRIBUTING.md's Releasing
 section has the steps.
+
+The plugin's icon is checked here too, because Claude Code's validator skips its dimensions.
 """
 
 from __future__ import annotations
@@ -24,6 +26,10 @@ if TYPE_CHECKING:
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text()
 PLUGIN = json.loads((ROOT / "mod" / ".claude-plugin" / "plugin.json").read_text())
 NOTES = ROOT / "tools" / "release-notes.sh"
+
+# What Anthropic's plugin directory asks of an icon
+ICON_SIDE = range(512, 2048 + 1)  # pixels
+ICON_LIMIT = 2_000_000  # bytes
 
 
 def released() -> str:
@@ -58,6 +64,21 @@ def test_the_marketplace_lists_the_plugin_by_name_with_no_version_of_its_own() -
     entry = {p["name"]: p for p in market["plugins"]}[PLUGIN["name"]]
     assert entry["source"] == "./mod"
     assert "version" not in entry
+
+
+def test_the_plugins_icon_is_one_the_directory_takes() -> None:
+    """It is a whole PNG, square, and within the directory's limits.
+
+    A PNG opens with its signature and a header that gives its width, then its height, and
+    closes with an empty IEND chunk.
+    """
+    png = (ROOT / "mod" / "assets" / "icon.png").read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    assert png.endswith(b"\x00\x00\x00\x00IEND\xaeB`\x82")
+    width, height = int.from_bytes(png[16:20]), int.from_bytes(png[20:24])
+    assert width == height
+    assert width in ICON_SIDE
+    assert len(png) < ICON_LIMIT
 
 
 def release_notes(*args: str | Path) -> Result:
