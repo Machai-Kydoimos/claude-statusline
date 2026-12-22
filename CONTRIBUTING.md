@@ -125,6 +125,29 @@ and `tsconfig.json` reach no user, so a change to them alone needs no new versio
 only when the plugin comes to need something newer, which makes it a plugin change like
 any other; CI's pin can move ahead of it.
 
+### The plugin's icon
+
+`docs/icon.svg` is the icon, at the size the README shows it, and `mod/assets/icon.png` is
+the plugin's copy, drawn from it. After changing the SVG, redraw the PNG:
+
+```sh
+rsvg-convert -w 1024 -h 1024 docs/icon.svg -o mod/assets/icon.png
+```
+
+`rsvg-convert` is in `librsvg2-tools` on Fedora, `librsvg2-bin` on Debian and `librsvg` in
+Homebrew. Only redrawing the icon needs it: the tests and CI don't.
+
+Only a listing in Anthropic's plugin directory shows the PNG, and `/sl` isn't listed there: it
+needs `statusline.sh`, which the plugin doesn't carry. No installed copy uses the PNG, so it
+sits in `mod/assets`, outside the folders whose changes raise the plugin's version.
+
+The directory takes a square PNG, 512 to 2048 px a side and under 2 MB. Claude Code's
+validator finds the icon but skips its dimensions, so `tests/test_release.py` checks them.
+
+The directory reads the icon once, when the plugin is first saved or submitted in its
+developer portal, and ignores later changes. So before that, settle the icon and name it in
+`plugin.json` as `"icon": "./assets/icon.png"`.
+
 ## Releasing
 
 A release is a tag on `main`, `vX.Y.Z`, and a GitHub release; `VERSION` in `statusline.sh`
@@ -172,11 +195,12 @@ created, but not moved or deleted.
 uv run tools/screenshots.py
 ```
 
-redraws `docs/*.svg`. The status line's pictures come from `statusline.sh` itself, run on a
-made-up session (a scratch git repository, invented figures and a fake Loki, at a fixed
-clock), so they change only when its output does; review their diff like the goldens'.
-rich draws them; the script names it in its own header, so `uv run` fetches it for the
-script alone. The dev group has rich too, only for mypy to check the script against.
+redraws `docs/*.svg`, all but [the icon](#the-plugins-icon). The status line's pictures come
+from `statusline.sh` itself, run on a made-up session (a scratch git repository, invented
+figures and a fake Loki, at a fixed clock), so they change only when its output does; review
+their diff like the goldens'. rich draws them; the script names it in its own header, so
+`uv run` fetches it for the script alone. The dev group has rich too, only for mypy to check
+the script against.
 
 `docs/sl-picker.svg` is drawn from `docs/sl-picker.ans`, a capture of Claude Code's own
 dialog. To capture it again after a change to the picker: in a tmux pane 104 columns wide,

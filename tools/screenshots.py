@@ -4,7 +4,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["rich>=15", "wcwidth>=0.2"]
 # ///
-"""Draw the README's pictures, docs/*.svg, from what the scripts and Claude Code print.
+"""Draw the README's terminal pictures, in docs/, from what the scripts and Claude Code print.
 
 The status line comes from statusline.sh's own output, and /sl's picker from a capture of
 Claude Code's screen.
