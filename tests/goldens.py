@@ -1,5 +1,7 @@
-"""Golden renders of the full level, the default: what statusline.sh prints, byte for byte,
-for each payload fixture at several widths, with Loki up and down, at a fixed clock. The
+# Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
+"""Render the golden cases: what statusline.sh prints at the full level, byte for byte.
+
+That is each payload fixture at several widths, with Loki up and down, at a fixed clock. The
 test compares the script's renders with tests/golden.json. To accept an intended change,
 rewrite the file and review its diff:
 
@@ -18,10 +20,15 @@ import re
 import tempfile
 from pathlib import Path
 
-from statusline import STATUSLINE, SUMS, FakeLoki, load, run
+from statusline import HOUR, STATUSLINE, FakeLoki, load, printed, run, with_session
 
 GOLDEN = Path(__file__).resolve().parent / "golden.json"
-FIXTURES = ["live-2.1.353.json", "live-2.1.351.json", "startup-2.1.351.json", "docs-example.json"]
+FIXTURES = [
+    "live-2.1.353.json",
+    "live-2.1.351.json",
+    "startup-2.1.351.json",
+    "docs-example.json",
+]
 COLUMNS = [400, 166, 120, 90, 60]
 NOW = 1_798_000_000  # the clock, as STATUSLINE_NOW
 PROXY = "/api/datasources/proxy/uid/loki/loki/api/v1/query"  # via Grafana: line 2 links
@@ -29,23 +36,21 @@ PORT = re.compile(r"127\.0\.0\.1:\d+")
 
 
 def renders(script: Path = STATUSLINE, loki_via: str = "config") -> dict[str, str]:
-    """Every golden case as `script` renders it, by case name. Loki's URL reaches the script
-    through its config file, or through STATUSLINE_LOKI_URL for a script that reads none."""
+    """Render every golden case with `script`, by case name.
+
+    Loki's URL reaches the script through its config file, or through STATUSLINE_LOKI_URL
+    for a script that reads none.
+    """
     out: dict[str, str] = {}
     fake = FakeLoki()
     try:
         for fixture in FIXTURES:
             payload = load(fixture, now=NOW)
-            fake.results = SUMS + [({"w": "session"}, payload["cost"]["total_cost_usd"])]
+            fake.results = with_session(payload["cost"]["total_cost_usd"])
             for state, url in (
                 ("up", f"http://127.0.0.1:{fake.server.server_port}{PROXY}"),
                 ("down", f"http://127.0.0.1:1{PROXY}"),
             ):
-                via = (
-                    {"loki_url": url}
-                    if loki_via == "env"
-                    else {"loki_url": None, "config": {"loki": url}}
-                )
                 for columns in COLUMNS:
                     with tempfile.TemporaryDirectory() as tmp:
                         result = run(
@@ -53,23 +58,24 @@ def renders(script: Path = STATUSLINE, loki_via: str = "config") -> dict[str, st
                             json.dumps(payload),
                             columns=columns,
                             runtime_dir=Path(tmp),
+                            loki_url=url if loki_via == "env" else None,
+                            config=None if loki_via == "env" else {"loki": url},
                             env={
                                 "STATUSLINE_NOW": str(NOW),
-                                "STATUSLINE_SESSION_START": str(NOW - 3600),
+                                "STATUSLINE_SESSION_START": str(NOW - HOUR),
                             },
-                            **via,
                         )
-                    assert result.returncode == 0 and not result.stderr, (fixture, result)
-                    out[f"{fixture} {columns} loki {state}"] = PORT.sub(
-                        "127.0.0.1:PORT", result.stdout
-                    )
+                    case = f"{fixture} {columns} loki {state}"
+                    out[case] = PORT.sub("127.0.0.1:PORT", printed(result))
     finally:
         fake.server.shutdown()
     return out
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        description="Rewrite tests/golden.json with what a status line script prints now."
+    )
     parser.add_argument("script", nargs="?", type=Path, default=STATUSLINE)
     parser.add_argument("--loki-via", choices=["config", "env"], default="config")
     args = parser.parse_args()
