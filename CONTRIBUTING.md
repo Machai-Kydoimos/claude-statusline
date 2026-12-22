@@ -38,10 +38,8 @@ The tests feed the payloads in `tests/payloads/` to the scripts. Each run gets i
 `tests/golden.json` holds the full level's output, byte for byte, for every payload at five
 widths with Loki up and down, at a fixed clock; it was first recorded from the script as it
 stood before levels existed. After an intended change, rewrite it with
-`uv run python tests/goldens.py` and review the diff. ShellCheck checks every script and
-should keep reporting nothing; it comes from the dev group's `shellcheck-py`, so local runs
-and CI use the same version. Known defects are strict xfails, so each marker has to come
-off with its fix.
+`uv run python tests/goldens.py` and review the diff. Known defects are strict xfails, so
+each marker has to come off with its fix.
 
 | Payload | From |
 | --- | --- |
@@ -53,6 +51,34 @@ off with its fix.
 The live payloads had their IDs and paths replaced before they were committed. Do the same
 with any payload you add: a capture holds your session ID, your paths and your project's
 name.
+
+### Linters
+
+`tests/test_lint.py` runs four linters over the whole repository, so a finding fails the
+tests, here and in CI:
+
+| Linter | Checks |
+| --- | --- |
+| [ShellCheck](https://www.shellcheck.net) | the scripts |
+| [ruff](https://docs.astral.sh/ruff/) | the Python, and its formatting |
+| [mypy](https://mypy.readthedocs.io/en/stable/) | the Python's types |
+| [rumdl](https://rumdl.dev) | the docs: their Markdown, links and anchors, and the shell and JSON in their code blocks |
+
+They come from the dev group, so local runs and CI use the versions `uv.lock` pins. ruff
+and rumdl can fix some findings themselves; review what they changed, as you would any other
+diff:
+
+```sh
+uv run ruff check --fix
+uv run ruff format
+uv run rumdl fmt
+uv run pytest tests/test_lint.py   # what is left, in a few seconds
+```
+
+Every stable rule of ruff, mypy and rumdl is on, the opt-in ones included, and
+`pyproject.toml` gives the reason beside each exception. So fix a finding rather than
+silence it, and where a rule is wrong for one line, say why on that line. An update can
+bring new rules, so the Dependabot PR for a linter may fail until what they find is fixed.
 
 ### CI and Dependabot
 
@@ -149,8 +175,8 @@ uv run tools/screenshots.py
 redraws `docs/*.svg`. The status line's pictures come from `statusline.sh` itself, run on a
 made-up session (a scratch git repository, invented figures and a fake Loki, at a fixed
 clock), so they change only when its output does; review their diff like the goldens'.
-rich draws them; the script names it in its own header, so `uv run` fetches it apart from
-the project's locked dev group.
+rich draws them; the script names it in its own header, so `uv run` fetches it for the
+script alone. The dev group has rich too, only for mypy to check the script against.
 
 `docs/sl-picker.svg` is drawn from `docs/sl-picker.ans`, a capture of Claude Code's own
 dialog. To capture it again after a change to the picker: in a tmux pane 104 columns wide,

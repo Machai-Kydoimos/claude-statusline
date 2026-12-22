@@ -20,7 +20,7 @@ dev = [
 ]
 
 # The linters. Every stable rule is on, the opt-in ones and those a new version adds
-# included, and each exception says why.
+# included, and each exception says why. tests/test_lint.py runs them, so CI does too.
 
 [tool.ruff]
 line-length = 100

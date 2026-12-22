@@ -11,7 +11,6 @@ import json
 import os
 import platform
 import re
-import shutil
 import time
 import urllib.parse
 from typing import TYPE_CHECKING
@@ -574,14 +573,3 @@ def test_a_bash_before_5_shows_how_to_get_one() -> None:
     version = command(old, STATUSLINE, "--version")
     assert version.returncode == 0
     assert re.fullmatch(r"claude-statusline \d+\.\d+\.\d+\n", version.stdout), version
-
-
-def test_shellcheck_reports_nothing() -> None:
-    """ShellCheck comes from the dev group (shellcheck-py), so a missing one fails.
-
-    Skipping instead would let CI pass by not looking.
-    """
-    scripts = [STATUSLINE, SUBAGENT_STATUSLINE, *sorted(STATUSLINE.parent.glob("tools/*.sh"))]
-    assert shutil.which("shellcheck"), "shellcheck missing: run the tests with uv run"
-    result = command("shellcheck", *scripts)
-    assert result.returncode == 0, result.stdout

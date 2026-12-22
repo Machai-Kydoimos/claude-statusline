@@ -73,7 +73,7 @@ and the dollar figures are optional, and can come later.
 - On macOS, `brew install bash`. The system's bash is 3.2, so a status line run by it
   shows only a hint to install a newer one. macOS 26 includes jq; an older one may need
   `brew install jq`.
-- Python and [uv](https://docs.astral.sh/uv/), only to run the tests.
+- Python and [uv](https://docs.astral.sh/uv/), only to run the tests and linters.
 
 ### The status line
 
@@ -314,8 +314,8 @@ To remove it all: take the `statusLine` and `subagentStatusLine` keys out of
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers trying a change, the tests, the golden renders,
-the pictures, capturing a payload and making a release.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers trying a change, the tests and linters, the golden
+renders, the pictures, capturing a payload and making a release.
 
 ## License
 
