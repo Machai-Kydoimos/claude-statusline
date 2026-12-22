@@ -258,16 +258,17 @@ nothing it prints reaches the model.
 ```text
 /sl                       pick a level with the arrow keys
 /sl lean                  set the level: minimal, lean, standard or full
+/sl columns               set the layout: lines, compact or columns
 /sl show cost version     show names, whatever the level (or: +cost +version)
 /sl hide today money      hide names (or: -today -money)
 /sl reset cost            back to the level's choice; /sl reset alone: all of them, after asking
-/sl layout compact        lines, compact, or default (the level's own); bare, it asks
+/sl layout                pick the layout; /sl layout default: back to the level's own
 /sl list                  what each line shows and hides; /sl list all: the full table
 ```
 
 Bare `/sl` opens Claude Code's own question dialog over the four levels. Its last option,
-"Type something else", takes arguments (`lean +cost`). A misspelled name gets the nearest
-one suggested.
+"Type something else", takes arguments (`lean +cost`), and several can go together, such as
+`/sl standard columns`. A misspelled name gets the nearest one suggested.
 
 `/sl` changes nothing itself: it runs the status line script's `--json` and `--set`, so
 the names, the checks and the file stay the script's. The script is the one the

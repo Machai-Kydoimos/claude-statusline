@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 // /sl: how much the claude-statusline status line shows, changed with no model turn and
 // nothing sent to the model. Bare, it opens Claude Code's own picker over the four
-// levels; with arguments it sets the level, show keys and the layout directly. The
+// levels; with arguments it sets the level, the layout and show keys directly. The
 // statusline script owns its config file: this runs its --json and --set, so the names,
 // the checks and the file's format live in one place.
 
@@ -15,6 +15,14 @@ const ABOUT: Record<Level, string> = {
   standard: 'All four lines without the extras, about 100 columns wide.',
   full: 'Everything, on all four lines.',
 }
+
+// The layouts are the script's to name (--json lists them); these are what the picker says
+const LAYOUT_ABOUT: Record<string, string> = {
+  lines: 'One line per question: where, session, usage, account.',
+  compact: 'The lines packed into as few as fit, ┃ between them.',
+  columns: 'The lines side by side, a segment to a row; for wide terminals.',
+}
+const COLUMNS_FROM = 120 // terminal columns; with fewer, a session's essentials may not fit
 
 // What `statusline.sh --json` prints
 type Segment = {
@@ -31,11 +39,12 @@ type Config = {
   exists: boolean
   level: Level
   level_from: 'config' | 'default' | 'STATUSLINE_LEVEL'
-  layout: 'lines' | 'compact'
+  layout: string
   layout_from: 'config' | 'level'
   loki: string | null
   show: Record<string, boolean>
   levels: string[]
+  layouts?: string[] // since 1.1.0
   lines: string[]
   groups: Record<string, string[]>
   segments: Segment[]
@@ -51,7 +60,8 @@ const HELP = [
   '  /sl show cost version   show names, whatever the level (or: +cost +version)',
   '  /sl hide today money    hide names (or: -today -money)',
   "  /sl reset cost          back to the level's choice; /sl reset alone: all of them",
-  "  /sl layout compact      lines, compact, or default (the level's own)",
+  '  /sl columns             set the layout: lines, compact or columns',
+  "  /sl layout              pick the layout; /sl layout default: back to the level's own",
   '  /sl list                what each line shows and hides; /sl list all: the full table',
   'A name is a line (where, session, usage, account), a group (money, limits), a segment',
   "(cache) or a segment's detail (5h.spend). Several at once: /sl lean +cost -today",
@@ -76,7 +86,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'sl',
       description: 'Status line: how much it shows (bare: pick a level)',
-      argumentHint: '[level | show|hide|reset <name>... | layout <how> | list | help]',
+      argumentHint: '[level | layout | show|hide|reset <name>... | list | help]',
       immediate: true,
     })
 
@@ -140,7 +150,12 @@ async function sl($: EngineInterface, args: string, view: View): Promise<Answer>
   const set = await run($, script, ['--set', ...planned.ops])
   if (set.code !== 0) return answer(set.err || `--set exited ${set.code}`)
 
-  return answer(summary(before, await read($, script)))
+  const said = summary(before, await read($, script))
+  if (!planned.ops.includes('layout=columns') || view.columns >= COLUMNS_FROM) return answer(said)
+
+  return answer(
+    `${said}\nThis terminal is ${view.columns} wide: under about ${COLUMNS_FROM}, the level's own layout may show instead.`,
+  )
 }
 
 // ── Reading the arguments ────────────────────────────────────────────────────
@@ -152,21 +167,32 @@ function names(config: Config): string[] {
   return [...config.lines, ...Object.keys(config.groups), ...config.segments.map(s => s.name)]
 }
 
-// Levels, verbs that apply to the names after them (show, hide, reset), +name and -name,
-// and layout <how>, in any mix: /sl lean show cost hide today, /sl lean +cost -today.
+function layouts(config: Config): string[] {
+  return config.layouts ?? ['lines', 'compact']
+}
+
+// Levels, layouts (by name, or as layout <how>), verbs that apply to the names after them
+// (show, hide, reset), +name and -name, in any mix: /sl lean columns, /sl lean show cost
+// hide today, /sl lean +cost -today.
 function plan(words: readonly string[], config: Config): Plan {
   const known = new Set(names(config))
+  const hows = layouts(config)
   const ops: string[] = []
   let verb = ''
   let isLayoutNext = false
   for (const word of words.map(w => w.toLowerCase())) {
     if (isLayoutNext) {
       isLayoutNext = false
-      const how = word === 'default' ? '' : word
-      if (how !== '' && how !== 'lines' && how !== 'compact') {
-        return { error: `the layout is lines, compact or default, not ${word}` }
+      if (word !== 'default' && !hows.includes(word)) {
+        return { error: outdated(word, config) ?? `the layout is ${hows.join(', ')} or default, not ${word}` }
       }
-      ops.push(`layout=${how}`)
+      ops.push(`layout=${word === 'default' ? '' : word}`)
+      continue
+    }
+    // Not after hide or reset, which would ask for the opposite
+    if ((verb === '' || verb === 'show') && hows.includes(word)) {
+      ops.push(`layout=${word}`)
+      verb = ''
       continue
     }
     if (isLevel(word)) {
@@ -186,7 +212,9 @@ function plan(words: readonly string[], config: Config): Plan {
     const name = sign ? word.slice(1) : word
     const how = sign || verb
     if (!how) {
-      return { error: unknown(word, [...LEVELS, 'show', 'hide', 'reset', 'layout', 'list', 'help']) }
+      const candidates = [...LEVELS, ...hows, 'show', 'hide', 'reset', 'layout', 'list', 'help']
+
+      return { error: outdated(word, config) ?? unknown(word, candidates) }
     }
     if (!known.has(name)) return { error: unknown(name, [...known]) }
     ops.push(`${name}=${how === 'show' ? 'true' : how === 'hide' ? 'false' : ''}`)
@@ -200,6 +228,13 @@ function plan(words: readonly string[], config: Config): Plan {
 
 function isLevel(word: string): word is Level {
   return (LEVELS as readonly string[]).includes(word)
+}
+
+// A layout this plugin knows and the installed script does not: the plugin updated first
+function outdated(word: string, config: Config): string | undefined {
+  if (!Object.keys(LAYOUT_ABOUT).includes(word) || layouts(config).includes(word)) return undefined
+
+  return `the installed statusline.sh has no ${word} layout: install a newer one with tools/install.sh`
 }
 
 function unknown(word: string, candidates: readonly string[]): string {
@@ -264,8 +299,10 @@ async function fromPicker($: EngineInterface, config: Config): Promise<Plan> {
 async function pickLayout($: EngineInterface, config: Config): Promise<Settled> {
   const own = config.level === 'lean' || config.level === 'minimal' ? 'compact' : 'lines'
   const picked = await ask($, `How should the lines sit? Now: ${config.layout}.`, [
-    { label: 'lines', description: 'One line per question: where, session, usage, account.' },
-    { label: 'compact', description: 'The lines packed into as few as fit, ┃ between them.' },
+    // The dialog takes four options; any further layout can be typed under Other
+    ...layouts(config)
+      .slice(0, 3)
+      .map(label => ({ label, description: LAYOUT_ABOUT[label] ?? '' })),
     { label: 'default', description: `The level's own: ${own} for ${config.level}.` },
   ])
   if (picked === undefined) return { ops: [] }
