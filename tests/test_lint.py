@@ -1,7 +1,9 @@
 # Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
 """The linters over the whole repository, with the rules that pyproject.toml sets.
 
-As tests they run wherever the tests do, CI included, at the versions uv.lock pins.
+As tests they run wherever the tests do, CI included, at the versions uv.lock pins. The
+plugin's TypeScript is Oxlint's, which needs Bun and the plugin API's types: `bun run lint`
+runs it, and so does CI's /sl plugin job.
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ LINTERS: dict[str, tuple[str | Path, ...]] = {
     "ruff format": ("ruff", "format", "--check"),
     "mypy": ("mypy",),
     "rumdl": ("rumdl", "check", "--deny-config-warnings"),
+    "actionlint": ("actionlint",),  # it runs ShellCheck too, on the workflows' own scripts
+    "zizmor": ("zizmor", "--offline", "--quiet", "--persona=auditor", ".github"),
 }
 
 

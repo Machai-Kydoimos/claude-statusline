@@ -1,6 +1,10 @@
 # Claude Code per-user, per-project settings (a local statusLine override for testing lives here)
 .claude/settings.local.json
 
+# Oxlint, which bun installs, and the plugin API's types that it reads: Claude Code writes them
+node_modules/
+mod/.claude-plugin/types/
+
 # uv, and the caches of what it runs
 .venv/
 __pycache__/

@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Type checking makes missing types an error. Without it Oxlint passes a forgotten await
+  // that it can't see, since it doesn't know what returns a promise.
+  "options": {
+    "typeAware": true,
+    "typeCheck": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  // On top of Oxlint's defaults, which find code that is wrong. The rest of its rules are
+  // mostly taste, and some contradict others.
+  "rules": {
+    "eqeqeq": "error",
+    "typescript/no-deprecated": "error",
+    "typescript/no-misused-promises": "error"
+  }
+}

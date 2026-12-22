@@ -1,14 +1,17 @@
 version: 2
 updates:
-  # The repository's two dependency surfaces: the actions that ci.yml pins to full
-  # commit SHAs, and the test tools and linters that uv.lock pins, with their
-  # dependencies. Nothing here ships: the status line itself is bash and jq, so
-  # these updates keep CI current rather than patch a running program.
+  # The repository's three dependency surfaces: the actions that ci.yml pins to full
+  # commit SHAs; the test tools and linters that uv.lock pins; and Oxlint, which
+  # bun.lock pins. Nothing here ships: the status line itself is bash and jq, and the
+  # /sl plugin has no dependencies, so these updates keep CI current rather than patch
+  # a running program.
   #
-  # Weekly, early on Monday, so updates arrive at the start of the week. Each PR
-  # runs CI once; /dependabot-audit covers both ecosystems end to end. Dependabot
-  # alerts and security updates are switched on in the repository's settings and
-  # do not wait for this schedule.
+  # Weekly, early on Monday, so updates arrive at the start of the week, and only
+  # versions at least a week old: by then a broken or hijacked release has usually been
+  # found. Each PR runs CI once; /dependabot-audit covers the first two surfaces end to
+  # end, and bun.lock only in part. Dependabot alerts and security updates are switched
+  # on in the repository's settings and wait for neither the day nor the week, but
+  # Dependabot has no security updates for Bun.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -16,6 +19,8 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Prague
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: uv
     directory: /
@@ -24,3 +29,19 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Prague
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Prague
+    cooldown:
+      default-days: 7
+    # Oxlint and the helper that reads types for it, in one PR
+    groups:
+      oxlint:
+        patterns: ["oxlint*"]
