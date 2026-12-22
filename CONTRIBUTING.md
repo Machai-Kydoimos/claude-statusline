@@ -54,7 +54,7 @@ name.
 
 ### Linters
 
-`tests/test_lint.py` runs four linters over the whole repository, so a finding fails the
+`tests/test_lint.py` runs six linters over the whole repository, so a finding fails the
 tests, here and in CI:
 
 | Linter | Checks |
@@ -63,6 +63,8 @@ tests, here and in CI:
 | [ruff](https://docs.astral.sh/ruff/) | the Python, and its formatting |
 | [mypy](https://mypy.readthedocs.io/en/stable/) | the Python's types |
 | [rumdl](https://rumdl.dev) | the docs: their Markdown, links and anchors, and the shell and JSON in their code blocks |
+| [actionlint](https://github.com/rhysd/actionlint) | the CI workflow: its keys, its expressions and the shell in its steps |
+| [zizmor](https://docs.zizmor.sh) | the security of the CI workflow and of Dependabot's settings |
 
 They come from the dev group, so local runs and CI use the versions `uv.lock` pins. ruff
 and rumdl can fix some findings themselves; review what they changed, as you would any other
@@ -76,9 +78,25 @@ uv run pytest tests/test_lint.py   # what is left, in a few seconds
 ```
 
 Every stable rule of ruff, mypy and rumdl is on, the opt-in ones included, and
-`pyproject.toml` gives the reason beside each exception. So fix a finding rather than
-silence it, and where a rule is wrong for one line, say why on that line. An update can
-bring new rules, so the Dependabot PR for a linter may fail until what they find is fixed.
+`pyproject.toml` gives the reason beside each exception. zizmor runs at its strictest. So
+fix a finding rather than silence it, and where a rule is wrong for one line, say why on
+that line. An update can bring new rules, so the Dependabot PR for a linter may fail until
+what they find is fixed.
+
+A seventh, [Oxlint](https://oxc.rs/docs/guide/usage/linter.html), checks the `/sl` plugin's
+TypeScript for mistakes that `claude plugin validate` lets through, such as a forgotten
+`await`. It is not among the tests, because it needs [Bun](https://bun.com) and the types of
+Claude Code's plugin API. Claude Code writes those into `mod/.claude-plugin/types` when a
+session starts with `claude --plugin-dir mod`, so do that once, and then:
+
+```sh
+bun install
+bun run lint
+```
+
+Without the types, Oxlint reports that it can't find the module `claude-code`.
+`.oxlintrc.json` turns on its default rules and a few more; the rest are mostly taste, and
+some contradict others.
 
 ### CI and Dependabot
 
@@ -95,17 +113,23 @@ the hint to install bash 5.
 
 A fourth job, `/sl plugin`, installs Claude Code from npm, at the version the workflow pins,
 and runs `claude plugin validate --strict` on the marketplace and the plugin, and
-`claude plugin test mod`. On a pull request it also fails when `mod/.claude-plugin` or
-`mod/hooks` changed and the plugin's version did not (see [The `/sl` mod](#the-sl-mod)).
-Raise the pin to test a newer Claude Code.
+`claude plugin test mod`. Then it runs Oxlint, with that version's types from Claude Code's
+repository. On a pull request it also fails when `mod/.claude-plugin` or `mod/hooks` changed
+and the plugin's version did not (see [The `/sl` mod](#the-sl-mod)). Raise the pin to test a
+newer Claude Code.
+
+A new push to a pull request cancels the run it replaces. On `main` every commit's run
+finishes.
 
 The `main` ruleset requires checks by their job names, so renaming a job means changing
 the ruleset too.
 
-Dependabot (`.github/dependabot.yml`) proposes updates to the pinned actions and to
-`uv.lock` every Monday morning, one PR per update, each tested by CI. Dependabot alerts and
-security updates are switched on for the repository, so a published vulnerability is
-reported, and fixed by PR, without waiting for Monday.
+Dependabot (`.github/dependabot.yml`) proposes updates to the pinned actions, `uv.lock` and
+`bun.lock` every Monday morning, one PR per update, each tested by CI. It leaves out
+versions less than a week old, by when a broken or hijacked release has usually been found.
+Dependabot alerts and security updates are switched on for the repository, so a published
+vulnerability is reported, and fixed by PR, without waiting for either; for Bun's packages
+Dependabot has no security updates.
 
 ## The /sl mod
 

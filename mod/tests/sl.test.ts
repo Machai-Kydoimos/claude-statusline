@@ -51,6 +51,7 @@ function json(cfg: Cfg, extra: Record<string, unknown> = {}): string {
 }
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
+type Question = { question: string; options: { label: string; description: string }[] }
 type Options = {
   pick?: string // what the question dialog answers
   extra?: Record<string, unknown> // fields over --json's
@@ -65,7 +66,7 @@ function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exit
   const cfg: Cfg = JSON.parse(JSON.stringify(start)) as Cfg
   const runs: string[][] = []
   const envs: Record<string, string>[] = [] // what each run was given beside the session's own
-  const asked: { question: string; options: { label: string; description: string }[] }[] = []
+  const asked: Question[] = []
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'sl' } }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
@@ -102,9 +103,11 @@ function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exit
   // $.ui.ask raises a call of the AskUserQuestion tool: answered here, as the person
   on('tool.call', async (_, e) => {
     if (e.tool !== 'AskUserQuestion') return { deny: 'only questions here' }
-    const [question] = e.questions
+    // The types CI checks with, from GitHub, leave out what each tool takes
+    const questions = e.questions as Question[]
+    const [question] = questions
     if (question) asked.push(question)
-    if (onAsk) await onAsk(e.questions)
+    if (onAsk) await onAsk(questions)
     if (pick === undefined || !question) return { deny: 'dismissed' }
 
     return { result: { questions: e.questions, answers: { [question.question]: pick } } }

@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run it replaces; each commit on main keeps its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: ShellCheck and tests
@@ -16,6 +21,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # The scripts run on the runner's own bash, jq, awk, curl and git, which differ
       # from a Fedora desktop's; their versions go in the log for when a test fails here
@@ -39,7 +46,7 @@ jobs:
     # image is a tag: Debian 12 keeps these versions through its point releases.
     name: Debian 12 (bash 5.2, jq 1.6, mawk)
     runs-on: ubuntu-latest
-    container: debian:12
+    container: debian:12 # zizmor: ignore[unpinned-images] it tests what Debian 12 has today
     timeout-minutes: 10
     steps:
       # git before checkout, which otherwise fetches the tree without a repository
@@ -48,6 +55,8 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends ca-certificates curl git jq
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Tool versions
         run: |
@@ -74,6 +83,8 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: bash 5 from Homebrew, ahead of /bin/bash
         run: |
@@ -108,8 +119,12 @@ jobs:
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No lockfile: the version is exact, and the package's only dependencies are its own
+      # builds for each platform, at that version.
       - name: Claude Code from npm
-        run: |
+        run: | # zizmor: ignore[adhoc-packages] see above
           npm install --prefix "$RUNNER_TEMP/claude-code" --no-fund --no-audit \
             "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
           echo "$RUNNER_TEMP/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
@@ -120,6 +135,19 @@ jobs:
           claude plugin validate --strict mod
       - name: The plugin's tests
         run: claude plugin test mod
+      # Oxlint reads the plugin API's types. Claude Code writes them, but only in an interactive
+      # session, so these are the same version's from its repository. Were they missing, Oxlint
+      # would report that rather than pass (.oxlintrc.json).
+      - name: The plugin API's types
+        run: |
+          curl --fail --silent --show-error --retry 3 --create-dirs \
+            --output mod/.claude-plugin/types/claude-code/index.d.ts \
+            "https://raw.githubusercontent.com/anthropics/claude-code/v$CLAUDE_CODE_VERSION/mods/types/claude-code.d.ts"
+      # The version of bun is package.json's packageManager
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - name: Oxlint
+        run: bun run lint
       # Claude Code keeps an installed plugin until its version changes, so a change to what
       # users run, under the same version, would never reach them.
       - name: A change to the plugin raises its version

@@ -6,10 +6,12 @@ requires-python = ">=3.12"
 dependencies = []
 
 [tool.pytest.ini_options]
+strict = true           # a misspelled setting or mark fails, where pytest would only warn
 testpaths = ["tests"]
 
 [dependency-groups]
 dev = [
+    "actionlint-py>=1.7.12.25",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "rich>=15.0.0",
@@ -17,6 +19,7 @@ dev = [
     "rumdl>=0.4.3",
     "shellcheck-py>=0.12.0.1",
     "wcwidth>=0.9.6",
+    "zizmor>=1.33.1",
 ]
 
 # The linters. Every stable rule is on, the opt-in ones and those a new version adds
@@ -86,7 +89,7 @@ MD088.normalize-spaces = true
 names = [
     "Anthropic", "Claude Code", "claude-statusline", "Debian", "Dependabot", "Fedora",
     "GitHub", "GitLab", "Grafana", "Homebrew", "JSON", "Linux", "Loki", "macOS", "Markdown",
-    "OpenTelemetry", "Python", "ShellCheck", "Ubuntu",
+    "OpenTelemetry", "Oxlint", "Python", "ShellCheck", "TypeScript", "Ubuntu",
 ]
 
 # The docs' code blocks: shell goes through ShellCheck, and JSON has to parse. A block in
