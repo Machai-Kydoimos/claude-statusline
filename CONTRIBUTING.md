@@ -119,7 +119,7 @@ A change reaches installed copies only with a new `version` in
 `mod/.claude-plugin/plugin.json`: Claude Code keeps an installed plugin until its version
 changes, however many commits land. So a pull request that changes `mod/.claude-plugin` or
 `mod/hooks` raises the version, which CI checks, and the release that ships it names it in
-its CHANGELOG entry (`statusline-levels 1.1.0`), which the tests check. The plugin's tests
+its CHANGELOG entry (`statusline-levels X.Y.Z`), which the tests check. The plugin's tests
 and `tsconfig.json` reach no user, so a change to them alone needs no new version.
 `engines` in the manifest names the oldest Claude Code the plugin supports. It goes up
 only when the plugin comes to need something newer, which makes it a plugin change like
@@ -153,10 +153,11 @@ developer portal, and ignores later changes. So before that, settle the icon and
 A release is a tag on `main`, `vX.Y.Z`, and a GitHub release; `VERSION` in `statusline.sh`
 names it. The CHANGELOG's header says what a major, minor or patch release may change.
 
-1. In a pull request, set `VERSION` in `statusline.sh` and add the release's entry at the
-   top of `CHANGELOG.md`, as `## X.Y.Z — YYYY-MM-DD`. If the plugin's version went up since
-   the last release, the entry names it. `tests/test_release.py` checks that the newest
-   entry is `VERSION` and that the CHANGELOG names the plugin's version.
+1. In a pull request, set `VERSION` in `statusline.sh`, use the new tag in the README's
+   examples, and add the release's entry at the top of `CHANGELOG.md`, as
+   `## X.Y.Z — YYYY-MM-DD`. If the plugin's version went up since the last release, the
+   entry names it. `tests/test_release.py` checks that the newest entry and the README's
+   examples are `VERSION`, and that the CHANGELOG names the plugin's version.
 
 2. After merging, on an up-to-date `main`:
 

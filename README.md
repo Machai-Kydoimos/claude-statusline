@@ -88,7 +88,7 @@ cd claude-statusline && tools/install.sh
 ```
 
 That installs `main`, which CI tests on every change. To install a release instead, check
-out its tag first (`git checkout v1.0.0`), or download its source from the [releases
+out its tag first (`git checkout v1.1.0`), or download its source from the [releases
 page](https://github.com/Machai-Kydoimos/claude-statusline/releases) and run its
 `tools/install.sh`. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
@@ -273,8 +273,10 @@ Bare `/sl` opens Claude Code's own question dialog over the four levels. Its las
 `/sl` changes nothing itself: it runs the status line script's `--json` and `--set`, so
 the names, the checks and the file stay the script's. The script is the one the
 `statusLine` setting runs, else `~/.claude/statusline.sh`; `STATUSLINE_SCRIPT` names
-another. It runs that script with the first `bash` on Claude Code's PATH, so on macOS it
-needs Homebrew's `bin` on that PATH, even where the setting names Homebrew's bash.
+another. Any `STATUSLINE_*` variable set in that setting's command goes with it, so if a
+`STATUSLINE_CONFIG` there names a config file, that is the file `/sl` changes. `/sl` runs
+the script with the first `bash` on Claude Code's PATH, so on macOS it needs Homebrew's
+`bin` on that PATH, even where the setting names Homebrew's bash.
 
 ## Agent panel rows
 
@@ -328,9 +330,9 @@ claude plugin update statusline-levels@machai-kydoimos-statusline
 `install.sh` keeps each file it replaces as `<name>.bak-<date>`, and moves the new one into
 place by renaming it, so a session never reads a half-written script. `/sl` updates only
 when its version goes up, and new sessions get the update. To stay on a release
-rather than follow `main`, check out its tag in your clone (`git checkout v1.0.0`) before
+rather than follow `main`, check out its tag in your clone (`git checkout v1.1.0`) before
 `tools/install.sh`, and add the marketplace at that tag:
-`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.0.0`.
+`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.1.0`.
 
 Added `/sl` before 1.0.0? Its marketplace was renamed then: see the
 [changelog](CHANGELOG.md#from-before-100) to move it over.
