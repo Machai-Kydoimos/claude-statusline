@@ -1,5 +1,10 @@
 # claude-statusline
 
+[![CI][ci-badge]][ci]
+[![Ruff][ruff-badge]][linters]
+[![mypy: checked][mypy-badge]][linters]
+[![rumdl: checked][rumdl-badge]][linters]
+
 A status line for [Claude Code](https://code.claude.com/docs/en/statusline) that answers
 four questions at a glance: where you are, which session this is, how the session is going,
 and how close you are to your usage limits. It shows as much as you ask for, from one line
@@ -322,3 +327,13 @@ renders, the pictures, capturing a payload and making a release.
 ## License
 
 [MIT](LICENSE).
+
+<!-- rumdl has no badge of its own, so this one carries its small-size mark, favicon.svg from
+     its repository, as data in the URL. -->
+
+[ci]: https://github.com/Machai-Kydoimos/claude-statusline/actions/workflows/ci.yml?query=branch%3Amain
+[ci-badge]: https://github.com/Machai-Kydoimos/claude-statusline/actions/workflows/ci.yml/badge.svg?branch=main
+[linters]: CONTRIBUTING.md#linters
+[mypy-badge]: https://www.mypy-lang.org/static/mypy_badge.svg
+[ruff-badge]: https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json
+[rumdl-badge]: https://img.shields.io/badge/rumdl-checked-2A6DB2?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI%2BPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRjA0QjUwIiBzdHJva2Utd2lkdGg9IjEwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yNyA4IDE1IDU2Ii8%2BPHBhdGggZD0iTTQ4IDggMzYgNTYiLz48cGF0aCBkPSJNMTAgMjVoNDQiLz48cGF0aCBkPSJNNyA0M2g0NCIvPjwvZz48L3N2Zz4%3D
