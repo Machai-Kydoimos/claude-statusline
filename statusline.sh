@@ -47,7 +47,7 @@ if [ "${BASH_VERSINFO[0]:-0}" -lt 5 ]; then
   printf '%s\n' "$need" >&2; exit 1
 fi
 
-# ${#s} must count CHARACTERS (UTF-8 ctype) for the width logic, while printf/awk
+# ${#s} must count CHARACTERS (UTF-8 ctype) for text_width below, while printf/awk
 # must keep a "." decimal point. LC_ALL=C would give bytes, so set the two apart.
 # The ctype is the first UTF-8 one that works, of the caller's own, C.UTF-8, the
 # caller's LANG, en_US.UTF-8 and UTF-8: not every system has C.UTF-8 (macOS 26 does),
@@ -483,6 +483,41 @@ humanize_tokens() {
   fi
 }
 
+# ── Helper: the columns a text takes on screen, as TEXT_W ────────────────────
+# ${#text} counts characters, but an emoji or a CJK character fills two columns, and a
+# mark drawn into the character before it fills none: an accent stored apart, as in the
+# file names macOS decomposes, or what follows the joiner in an emoji such as 👩‍💻. This
+# covers what names and paths are likely to hold, not all of Unicode; the tests compare
+# it with wcwidth. Most segments are ASCII and the one-column signs drawn here, so they
+# skip the loop.
+WIDE_SYMBOLS=⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕♈♉♊♋♌♍♎♏♐♑♒♓♿⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛺⛽✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕
+text_width() {
+  TEXT_W=${#1}
+  [[ $1 == *[![:ascii:]·⎇↑↓⇐≤≥×−⏱⚠]* ]] || return 0
+  local rest=$1 ascii char c w=1 joined=""         # w: the width of the character before
+  while ascii=${rest%%[![:ascii:]]*}; rest=${rest:${#ascii}}; [ -n "$rest" ]; do
+    [ -z "$ascii" ] || w=1 joined=""
+    char=${rest:0:1} rest=${rest:1}
+    printf -v c '%d' "'$char"
+    if (( c < 0x300 )); then w=1 joined=""
+    elif [ -n "$joined" ]; then joined="" TEXT_W=$(( TEXT_W - 1 ))
+    elif (( c == 0x200D )); then joined=1 TEXT_W=$(( TEXT_W - 1 ))
+    elif (( c == 0xFE0F )); then TEXT_W=$(( TEXT_W - w + 1 )) w=2    # makes an emoji of it
+    elif (( c <= 0x36F || (c >= 0x1160 && c <= 0x11FF) || (c >= 0x200B && c <= 0x200F) ||
+            (c >= 0x20D0 && c <= 0x20FF) || c == 0x3099 || c == 0x309A ||
+            (c >= 0x1F3FB && c <= 0x1F3FF && w == 2) )); then TEXT_W=$(( TEXT_W - 1 ))
+    elif (( (c >= 0x1100 && c <= 0x115F) || (c >= 0x2E80 && c <= 0xA4CF && c != 0x303F) ||
+            (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF) ||
+            (c >= 0xFE30 && c <= 0xFE6F) || (c >= 0xFF01 && c <= 0xFF60) ||
+            (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x1F300 && c <= 0x1F64F) ||
+            (c >= 0x1F680 && c <= 0x1F6FF) || (c >= 0x1F900 && c <= 0x1FAFF) ||
+            (c >= 0x20000 && c <= 0x3FFFD) )) || [[ $WIDE_SYMBOLS == *"$char"* ]]; then
+      TEXT_W=$(( TEXT_W + 1 )) w=2
+    else w=1
+    fi
+  done
+}
+
 # ── Segment collection: seg <line> <tier> <name> <visible-text> <rendered-text> [glue]
 # A non-empty 6th argument glues the segment to the one before it (see the header). The
 # config decides first, by name and tier, and a glued detail goes when its anchor does.
@@ -504,20 +539,20 @@ seg() {
   elif [ "${ANCHOR[ln]}" -eq 0 ] || ! decide "$name" "$tier" "${LINE_NAMES[ln]}"; then
     return 0
   fi
+  text_width "$vis"
   case "$ln" in
-    1) P1+=("$ren"); W1+=("${#vis}"); T1+=("$tier"); G1+=("$glue") ;;
-    2) P2+=("$ren"); W2+=("${#vis}"); T2+=("$tier"); G2+=("$glue") ;;
-    3) P3+=("$ren"); W3+=("${#vis}"); T3+=("$tier"); G3+=("$glue") ;;
-    4) P4+=("$ren"); W4+=("${#vis}"); T4+=("$tier"); G4+=("$glue") ;;
+    1) P1+=("$ren"); W1+=("$TEXT_W"); T1+=("$tier"); G1+=("$glue") ;;
+    2) P2+=("$ren"); W2+=("$TEXT_W"); T2+=("$tier"); G2+=("$glue") ;;
+    3) P3+=("$ren"); W3+=("$TEXT_W"); T3+=("$tier"); G3+=("$glue") ;;
+    4) P4+=("$ren"); W4+=("$TEXT_W"); T4+=("$tier"); G4+=("$glue") ;;
   esac
 }
 
 # ── Fit one line to LIMIT, dropping segments until it fits ─────────────────────
 # Drops one segment at a time — highest tier first, rightmost within a tier — so
 # a long line shortens from the right instead of losing a whole tier at once.
-# A glued segment costs one column of joint; any other costs a separator. Visible
-# text already counts a 2-column emoji as 2 (see the ⚡, 🧠 and 🔥 segments). The
-# line comes back as EMIT_OUT and its width as EMIT_W, empty and 0 when nothing shows.
+# A glued segment costs one column of joint; any other costs a separator. The line
+# comes back as EMIT_OUT and its width as EMIT_W, empty and 0 when nothing shows.
 emit() {
   local -n _P="$1" _W="$2" _T="$3" _G="$4"
   EMIT_OUT="" EMIT_W=0
@@ -844,11 +879,11 @@ if [ -n "$model_name" ]; then
     model_ren="${model_ren} ${DOT} ${effort_color}effort:${effort}${RESET}"
   fi
   if [ "$fast_mode" = "true" ]; then
-    model_vis="${model_vis} · ⚡fast "      # ⚡ is 2 columns: the space counts the 2nd
+    model_vis="${model_vis} · ⚡fast"
     model_ren="${model_ren} ${DOT} ${FG_YELLOW}⚡fast${RESET}"
   fi
   if [ "$thinking" = "true" ]; then
-    model_vis="${model_vis} · 🧠 "
+    model_vis="${model_vis} · 🧠"
     model_ren="${model_ren} ${DOT} 🧠"
   fi
   seg 2 0 model "$model_vis" "$model_ren"
@@ -1301,7 +1336,7 @@ else
     [ -n "$parts_vis" ] && seg 4 2 prompt.parts "$parts_vis" "$parts_ren" glue
   fi
   money m_h1 "$l_h1"
-  [ "$m_h1" != "0.00" ] && seg 4 2 hour "🔥 ${ge}\$${m_h1}/h " "${FG_YELLOW}🔥 ${ge}\$${m_h1}/h${RESET}"
+  [ "$m_h1" != "0.00" ] && seg 4 2 hour "🔥 ${ge}\$${m_h1}/h" "${FG_YELLOW}🔥 ${ge}\$${m_h1}/h${RESET}"
   window_spend "$l_w5h"
   add_limit "5h" "$five_pct" "$five_reset" 18000 900 3600 "$spend_vis" "$spend_ren"
   if want today; then
@@ -1356,7 +1391,8 @@ fi
 # its own; the compact layout packs consecutive lines into one while they fit.
 if [ "${#PROBLEMS[@]}" -gt 0 ]; then
   printf -v prob '%s; ' "${PROBLEMS[@]}"; prob="⚠ ${prob%; }"
-  P1=("${BOLD}${FG_YELLOW}${prob}${RESET}" "${P1[@]}"); W1=("${#prob}" "${W1[@]}")
+  text_width "$prob"
+  P1=("${BOLD}${FG_YELLOW}${prob}${RESET}" "${P1[@]}"); W1=("$TEXT_W" "${W1[@]}")
   T1=(0 "${T1[@]}"); G1=(0 "${G1[@]}")
 fi
 out_l=() out_w=()

@@ -12,6 +12,7 @@ import os
 import platform
 import re
 import time
+import unicodedata
 import urllib.parse
 from typing import TYPE_CHECKING
 
@@ -160,6 +161,34 @@ def test_only_essentials_ever_reach_claude_codes_cut(
             if width(line) > max(columns - 4, floor[n - 1])
         ]
     assert not cut, f"(COLUMNS, line, width) cut by Claude Code: {cut}; essentials: {floor}"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "login flow",
+        "登录流程的超时处理",
+        "ログインの修正",
+        "로그인 흐름",
+        unicodedata.normalize("NFD", "résumé für ČVUT"),  # each accent a character of its own
+        unicodedata.normalize("NFD", "ガギの修正 로그인"),  # the voicing marks and jamo too
+        "🚀 ship it ✅",
+        "👩‍💻 dev 👍🏽 🇨🇿",  # one emoji of three characters, then two of two
+        "❤️ and ⚠️",  # narrow symbols that a variation selector makes emoji
+    ],
+)
+def test_a_name_counts_as_the_columns_it_takes(name: str, runtime_dir: Path) -> None:
+    """A line of exactly the width that shows stays whole; a column less, and a segment drops.
+
+    So the script counts every one of these names as wcwidth does: neither by characters nor
+    by bytes.
+    """
+    payload = load("live-2.1.353.json")
+    payload["session_name"] = name
+    whole = shown(payload, runtime_dir)[1]
+    assert name in whole
+    assert shown(payload, runtime_dir, columns=width(whole) + 4)[1] == whole
+    assert width(shown(payload, runtime_dir, columns=width(whole) + 3)[1]) < width(whole)
 
 
 def test_a_narrow_terminal_still_exits_0_with_output(runtime_dir: Path, loki: FakeLoki) -> None:
