@@ -18,6 +18,21 @@ any of these incompatibly:
 
 What the lines show, and how they look, can change in any release.
 
+## 1.1.0 — 2026-12-22
+
+A third layout. It ships the `/sl` plugin as statusline-levels 1.1.0.
+
+- **Columns:** `"layout": "columns"` stands the four lines side by side, a segment to a row,
+  with the separators lined up. In a terminal about 120 columns wide or more it shows more
+  than lines do, for a row or two more. Where it doesn't fit, the level's own layout shows.
+- **`/sl` takes a layout by its name,** as it does a level: `/sl columns`, or
+  `/sl lean compact`. It needs this release's `statusline.sh` for columns, and says so if
+  the one installed is older.
+- **`--json`** lists the layouts, as `layouts`.
+- **Fixed:** a name in Chinese, Japanese or Korean, or with emoji, counted as narrower than it
+  is, so its line could end cut off with `…`. One with decomposed accents counted as wider,
+  so a segment could drop too soon.
+
 ## 1.0.0 — 2026-12-21
 
 The first release. It ships the `/sl` plugin as statusline-levels 1.0.0.

@@ -36,6 +36,7 @@ function json(cfg: Cfg, extra: Record<string, unknown> = {}): string {
     loki: null,
     show: cfg.show,
     levels: ['minimal', 'lean', 'standard', 'full'],
+    layouts: ['lines', 'compact', 'columns'],
     lines: ['where', 'session', 'usage', 'account'],
     groups: { money: ['cost', 'today', '5h.spend'], limits: ['5h'] },
     segments: SEGMENTS.map(s => {
@@ -200,14 +201,57 @@ test('levels, verbs and signs mix in one command, applied in one --set', async (
   )
 })
 
-test('the layout takes lines, compact or default, and asks when bare', async ($, on) => {
+test('the layout takes a name the script lists, or default, and asks when bare', async ($, on) => {
   const { runs, asked } = engine(on, { layout: 'compact', show: {} }, { pick: 'default' })
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await $.command.run(typed('layout lines'))
   await $.command.run(typed('layout'))
 
   expect(sets(runs)).toEqual([['layout=lines'], ['layout=']])
+  expect(asked[0]?.options.map(o => o.label)).toEqual(['lines', 'compact', 'columns', 'default'])
+  expect((await $.command.run(typed('layout wide'))).text).toBe(
+    'the layout is lines, compact, columns or default, not wide',
+  )
+})
+
+test('a layout goes by its name alone too, but not after hide or reset', async ($, on) => {
+  const { runs } = engine(on, { show: {} })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('lean compact'))).text).toBe('lean (was full), compact layout (was lines).')
+  await $.command.run(typed('show cost lines'))
+  expect(sets(runs)).toEqual([['level=lean', 'layout=compact'], ['cost=true', 'layout=lines']])
+  expect((await $.command.run(typed('hide columns'))).text).toBe('no columns here (/sl help)')
+  expect((await $.command.run(typed('colums'))).text).toBe(
+    'no colums here: did you mean columns? (/sl help)',
+  )
+  expect(sets(runs)).toHaveLength(2)
+})
+
+test('columns come with a note where the terminal may be too narrow for them', async ($, on) => {
+  engine(on, { show: {} })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const wide = { ...typed('columns'), presentation: { ...VIEW, columns: 166 } }
+  const note = "This terminal is 100 wide: under about 120, the level's own layout may show instead."
+
+  expect((await $.command.run(typed('columns'))).text).toBe(`full, columns layout (was lines).\n${note}`)
+  expect((await $.command.run(typed('columns'))).text).toBe(`full.\n${note}`) // asked again
+  expect((await $.command.run(typed('hide cost'))).text).toBe('full, hiding cost.')
+  await $.command.run(typed('lines'))
+  expect((await $.command.run(wide)).text).toBe('full, columns layout (was lines).')
+})
+
+test('a script from before columns is named as such', async ($, on) => {
+  const { runs, asked } = engine(on, { show: {} }, { extra: { layouts: undefined } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const outdated =
+    'the installed statusline.sh has no columns layout: install a newer one with tools/install.sh'
+
+  expect((await $.command.run(typed('columns'))).text).toBe(outdated)
+  expect((await $.command.run(typed('layout columns'))).text).toBe(outdated)
+  await $.command.run(typed('layout'))
   expect(asked[0]?.options.map(o => o.label)).toEqual(['lines', 'compact', 'default'])
+  expect(sets(runs)).toEqual([])
 })
 
 test('a layout set in the file is reported when it changes', async ($, on) => {
