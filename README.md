@@ -1,9 +1,16 @@
 # claude-statusline
 
 [![CI][ci-badge]][ci]
+[![Latest release][release-badge]][release]
+[![License][license-badge]](LICENSE)
+
+[![ShellCheck: checked][shellcheck-badge]][linters]
 [![Ruff][ruff-badge]][linters]
 [![mypy: checked][mypy-badge]][linters]
 [![rumdl: checked][rumdl-badge]][linters]
+[![Oxlint: checked][oxlint-badge]][linters]
+[![actionlint: checked][actionlint-badge]][linters]
+[![zizmor][zizmor-badge]][linters]
 
 A status line for [Claude Code](https://code.claude.com/docs/en/statusline) that answers
 four questions at a glance: where you are, which session this is, how the session is going,
@@ -354,9 +361,16 @@ renders, the pictures, capturing a payload and making a release.
 <!-- rumdl has no badge of its own, so this one carries its small-size mark, favicon.svg from
      its repository, as data in the URL. -->
 
+[actionlint-badge]: https://img.shields.io/badge/actionlint-checked-2088FF?logo=githubactions&logoColor=white
 [ci]: https://github.com/Machai-Kydoimos/claude-statusline/actions/workflows/ci.yml?query=branch%3Amain
 [ci-badge]: https://github.com/Machai-Kydoimos/claude-statusline/actions/workflows/ci.yml/badge.svg?branch=main
+[license-badge]: https://img.shields.io/github/license/Machai-Kydoimos/claude-statusline
 [linters]: CONTRIBUTING.md#linters
 [mypy-badge]: https://www.mypy-lang.org/static/mypy_badge.svg
+[oxlint-badge]: https://img.shields.io/badge/Oxlint-checked-007F7B?logo=oxc
+[release]: https://github.com/Machai-Kydoimos/claude-statusline/releases/latest
+[release-badge]: https://img.shields.io/github/v/release/Machai-Kydoimos/claude-statusline
 [ruff-badge]: https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json
 [rumdl-badge]: https://img.shields.io/badge/rumdl-checked-2A6DB2?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI%2BPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRjA0QjUwIiBzdHJva2Utd2lkdGg9IjEwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yNyA4IDE1IDU2Ii8%2BPHBhdGggZD0iTTQ4IDggMzYgNTYiLz48cGF0aCBkPSJNMTAgMjVoNDQiLz48cGF0aCBkPSJNNyA0M2g0NCIvPjwvZz48L3N2Zz4%3D
+[shellcheck-badge]: https://img.shields.io/badge/ShellCheck-checked-4EAA25?logo=gnubash&logoColor=white
+[zizmor-badge]: https://img.shields.io/badge/%F0%9F%8C%88-zizmor-white?labelColor=white
