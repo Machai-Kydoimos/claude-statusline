@@ -1,8 +1,9 @@
 # Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
 """Keep what a release names in step, and check the release notes made for it.
 
-Three things name a release: statusline.sh's VERSION, which --version prints; the newest
-entry in CHANGELOG.md; and the /sl plugin's version, which the entry that ships it names.
+Four things name a release: statusline.sh's VERSION, which --version prints; the newest
+entry in CHANGELOG.md; the tag in the README's examples; and the /sl plugin's version, which
+the entry that ships it names.
 tools/release-notes.sh makes the notes from the newest entry. CONTRIBUTING.md's Releasing
 section has the steps.
 
@@ -45,6 +46,13 @@ def test_the_newest_changelog_entry_is_the_scripts_release() -> None:
     newest = re.search(r"^## (\d+\.\d+\.\d+) — \d{4}-\d{2}-\d{2}$", CHANGELOG, re.MULTILINE)
     assert newest, "no '## X.Y.Z — YYYY-MM-DD' entry in CHANGELOG.md"
     assert newest.group(1) == released()
+
+
+def test_the_readmes_examples_install_that_release() -> None:
+    """A tagged README is never edited again, so the tag it names is its own."""
+    readme = (ROOT / "README.md").read_text()
+    tags = re.findall(r"(?:git checkout |claude-statusline#)v([\d.]+\d)", readme)
+    assert set(tags) == {released()}
 
 
 def test_the_changelog_names_the_plugins_version() -> None:

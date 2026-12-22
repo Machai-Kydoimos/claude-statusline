@@ -88,7 +88,7 @@ cd claude-statusline && tools/install.sh
 ```
 
 That installs `main`, which CI tests on every change. To install a release instead, check
-out its tag first (`git checkout v1.0.0`), or download its source from the [releases
+out its tag first (`git checkout v1.1.0`), or download its source from the [releases
 page](https://github.com/Machai-Kydoimos/claude-statusline/releases) and run its
 `tools/install.sh`. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
@@ -330,9 +330,9 @@ claude plugin update statusline-levels@machai-kydoimos-statusline
 `install.sh` keeps each file it replaces as `<name>.bak-<date>`, and moves the new one into
 place by renaming it, so a session never reads a half-written script. `/sl` updates only
 when its version goes up, and new sessions get the update. To stay on a release
-rather than follow `main`, check out its tag in your clone (`git checkout v1.0.0`) before
+rather than follow `main`, check out its tag in your clone (`git checkout v1.1.0`) before
 `tools/install.sh`, and add the marketplace at that tag:
-`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.0.0`.
+`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.1.0`.
 
 Added `/sl` before 1.0.0? Its marketplace was renamed then: see the
 [changelog](CHANGELOG.md#from-before-100) to move it over.

@@ -153,10 +153,11 @@ developer portal, and ignores later changes. So before that, settle the icon and
 A release is a tag on `main`, `vX.Y.Z`, and a GitHub release; `VERSION` in `statusline.sh`
 names it. The CHANGELOG's header says what a major, minor or patch release may change.
 
-1. In a pull request, set `VERSION` in `statusline.sh` and add the release's entry at the
-   top of `CHANGELOG.md`, as `## X.Y.Z — YYYY-MM-DD`. If the plugin's version went up since
-   the last release, the entry names it. `tests/test_release.py` checks that the newest
-   entry is `VERSION` and that the CHANGELOG names the plugin's version.
+1. In a pull request, set `VERSION` in `statusline.sh`, use the new tag in the README's
+   examples, and add the release's entry at the top of `CHANGELOG.md`, as
+   `## X.Y.Z — YYYY-MM-DD`. If the plugin's version went up since the last release, the
+   entry names it. `tests/test_release.py` checks that the newest entry and the README's
+   examples are `VERSION`, and that the CHANGELOG names the plugin's version.
 
 2. After merging, on an up-to-date `main`:
 
