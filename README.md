@@ -14,10 +14,10 @@
 
 A status line for [Claude Code](https://code.claude.com/docs/en/statusline) that answers
 four questions at a glance: where you are, which session this is, how the session is going,
-and how close you are to your usage limits. It shows as much as you ask for, from one line
-to four, or the four side by side as columns, set from Claude Code's prompt with `/sl` or in
-a config file. It fits any terminal width by dropping its least useful parts first. It is
-Bash and jq, with optional dollar figures from Claude Code's own telemetry.
+and how close you are to your usage limits. It shows as much as you ask for, in one of seven
+layouts or one of your own, set from Claude Code's prompt with `/sl` or in a config file. It
+fits any terminal width by dropping its least useful parts first. It is Bash and jq, with
+optional dollar figures from Claude Code's own telemetry.
 
 An unofficial project, not affiliated with Anthropic.
 
@@ -231,7 +231,7 @@ level, except line 4's Loki figures:
 | Key | Values |
 | --- | --- |
 | `level` | `lean` shows tier 0, `standard` tiers 0–1, `full` every tier (the default). `minimal` is `lean` without the where line and today. |
-| `layout` | `lines`, one per question; `compact`, the lines packed into as few as fit, with `┃` between them; or `columns`, the lines side by side (see [Columns](#columns)). Unless this says otherwise, `lean` and `minimal` are compact and the other levels lines. |
+| `layout` | where it stands: `lines`, `compact`, `columns`, `split`, `single`, `panel` or `budget` (see [Layouts](#layouts)), or the name of [a layout of your own](#a-layout-of-your-own). Unless this says otherwise, `lean` and `minimal` are `compact` and the other levels `lines`. |
 | `show` | `true` or `false` for a name, whatever the level: a line (`where`, `session`, `usage`, `account`), a group (`money`: every dollar figure; `limits`: the 5-hour, 7-day and spend limits), a segment (`cache`), or a segment's detail (`5h.spend`). |
 | `$schema` | the address of [the file's schema](schemas/config.schema.json), as above. An editor that reads JSON schemas, such as VS Code, then completes the names, says what each shows, and marks a mistake as you type. The status line ignores it. |
 | `loki` | the Loki query endpoint that line 4 sums. Without it, those figures are left out. Through Grafana's datasource proxy, line 2's session ID also links to that Grafana. |
@@ -255,12 +255,34 @@ From a shell:
 ```sh
 ~/.claude/statusline.sh --list                         # every name, its level, and if it shows now
 ~/.claude/statusline.sh --set level=lean cache=false   # write the file; name= removes a key
+~/.claude/statusline.sh --layout split                 # a layout as a file, to start your own from
 ~/.claude/statusline.sh --version                      # the release installed
 STATUSLINE_LEVEL=lean claude                           # one session's level, over the file's
 ```
 
 A change shows at the status line's next refresh: within 10 seconds with
 `refreshInterval: 10`.
+
+### Layouts
+
+A layout places what the level and `show` let through:
+
+| Layout | How it stands |
+| --- | --- |
+| `lines` | a line per question: where, session, usage, account |
+| `compact` | the lines packed into as few as fit, with `┃` between them |
+| `columns` | the lines side by side (see [Columns](#columns)) |
+| `split` | two rows, the work on the left, the model and the limits on the right |
+| `single` | one row, the model and the context on the left, the limits on the right |
+| `panel` | three columns: the work, this session, the limits |
+| `budget` | three rows, money first |
+
+![The split, single, panel and budget layouts at 120 columns: two rows and one row, each with a
+left part and a right part; three columns; and three rows that open with the
+costs](docs/layouts.svg)
+
+`budget` and `panel` fit in about 80 columns, `split` in 95 and `single` in 110. In a narrower
+terminal, a row with a right side breaks in two before it.
 
 ### Columns
 
@@ -282,6 +304,51 @@ as today's breakdown does above. Then the highest tier drops, as it does from li
 essentials alone need 105 to 130 columns, depending on the names and on any warning; in a
 narrower terminal, the level's own layout shows instead.
 
+### A layout of your own
+
+A layout is a small JSON file in `~/.config/claude-statusline/layouts/`, or in the folder
+`layouts` beside whatever file `STATUSLINE_CONFIG` names. Start from one of the script's own:
+
+```sh
+mkdir -p ~/.config/claude-statusline/layouts
+~/.claude/statusline.sh --layout split > ~/.config/claude-statusline/layouts/mine.json
+~/.claude/statusline.sh --set layout=mine
+```
+
+Then edit it. A change shows at the next refresh:
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/Machai-Kydoimos/claude-statusline/main/schemas/layout.schema.json",
+  "description": "The context and the limits, then the branch and the model",
+  "separator": "•",
+  "rows": [
+    ["context", "cache", "fill", "5h", "7d"],
+    ["git", "fill", "model"]
+  ]
+}
+```
+
+- **`rows`** are lists of names, from the left. `fill` pushes what follows it to the right
+  edge, and leaves at least 3 columns.
+- **`columns`**, in place of `rows`, are lists of names from the top, side by side. Where they
+  don't fit, each shows as a row.
+- **A name** is a segment (`--list` has them all), which brings its details: `5h` its spend
+  and its pace. A line's name, such as `usage`, stands for those of its segments that no list
+  names.
+- **What no list has does not show,** warnings included: `telemetry` is the one that Loki is
+  down.
+- **`"pack": true`** joins the rows into as few as fit, as `compact` does. `separator` stands
+  between two segments in place of `│`.
+
+A mistake in the file is named at the start of the first row. An unknown name is skipped, and a
+file that can't be used gives way to the level's own layout. With `$schema` in it, an editor
+finds most mistakes as you type.
+
+To share a layout, share the file. One from someone else is safe to try: it can place segments
+and name a separator, and nothing more. The script's own are files too, in
+[layouts/](layouts).
+
 ## The /sl command
 
 ![The /sl icon: the command over a status line of four colored segments](docs/icon.svg)
@@ -297,7 +364,7 @@ nothing it prints reaches the model.
 ```text
 /sl                       pick a level with the arrow keys
 /sl lean                  set the level: minimal, lean, standard or full
-/sl columns               set the layout: lines, compact or columns
+/sl split                 set the layout, one of the script's or your own
 /sl show cost version     show names, whatever the level (or: +cost +version)
 /sl hide today money      hide names (or: -today -money)
 /sl reset cost            back to the level's choice; /sl reset alone: all of them, after asking

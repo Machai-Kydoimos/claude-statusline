@@ -1,5 +1,7 @@
 # Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
-"""The config file's schema, which editors complete and check it by, against the script.
+"""The schemas of the config file and of a layout file, against the script.
+
+An editor completes and checks the files by them.
 
 The script decides: the schema has to list the names it takes, and flag each mistake that it
 names. It may be stricter, as it is with a null, which the script takes for a key left out.
@@ -23,6 +25,8 @@ if TYPE_CHECKING:
 
 FILE = ROOT / "schemas" / "config.schema.json"
 SCHEMA: JsonObject = json.loads(FILE.read_text())
+LAYOUT_FILE = ROOT / "schemas" / "layout.schema.json"
+LAYOUT_SCHEMA: JsonObject = json.loads(LAYOUT_FILE.read_text())
 LOKI = "http://127.0.0.1:3000/api/datasources/proxy/uid/loki/loki/api/v1/query"
 
 
@@ -35,9 +39,14 @@ def script_says(runtime_dir: Path, config: object = None) -> JsonObject:
     return said
 
 
-def test_the_schema_is_one() -> None:
-    """It follows draft 7, the newest that VS Code supports in full."""
-    Draft7Validator.check_schema(SCHEMA)
+@pytest.mark.parametrize("file", [FILE, LAYOUT_FILE], ids=["config", "layout"])
+def test_each_schema_is_one_at_the_address_it_gives(file: Path) -> None:
+    """It follows draft 7, the newest that VS Code supports in full, and is on main."""
+    schema = json.loads(file.read_text())
+    Draft7Validator.check_schema(schema)
+    repository, _, path = schema["$id"].partition("/main/")
+    assert repository == "https://raw.githubusercontent.com/Machai-Kydoimos/claude-statusline"
+    assert ROOT / path == file
 
 
 def test_the_schema_has_the_scripts_names_in_its_order(runtime_dir: Path) -> None:
@@ -45,11 +54,16 @@ def test_the_schema_has_the_scripts_names_in_its_order(runtime_dir: Path) -> Non
     said = script_says(runtime_dir)
     keys = SCHEMA["properties"]
     assert keys["level"]["enum"] == said["levels"]
-    assert keys["layout"]["enum"] == said["layouts"]
+    own = keys["layout"]["anyOf"][0]
+    assert dict(zip(own["enum"], own["enumDescriptions"], strict=True)) == said["layouts_about"]
     segments = [segment["name"] for segment in said["segments"]]
     assert list(keys["show"]["properties"]) == [*said["lines"], *said["groups"], *segments]
     described = [*keys.values(), *keys["show"]["properties"].values()]
     assert all(entry["description"] for entry in described)
+    # In a layout, a detail comes with its segment
+    placed = LAYOUT_SCHEMA["definitions"]["name"]
+    assert placed["enum"] == [*said["lines"], *(name for name in segments if "." not in name)]
+    assert len(placed["enumDescriptions"]) == len(placed["enum"])
 
 
 @pytest.mark.parametrize(
@@ -75,7 +89,7 @@ def test_both_take_a_config_without_mistakes(config: JsonObject, runtime_dir: Pa
         {"levle": "lean"},
         {"level": "loud"},
         {"level": 5},
-        {"layout": "wide"},
+        {"layout": "Wide"},
         {"layout": ["lines"]},
         {"show": ["cost"]},
         {"show": {"cahce": False}},
@@ -92,16 +106,46 @@ def test_both_flag_a_mistake(config: object, runtime_dir: Path) -> None:
     assert script_says(runtime_dir, config)["problems"]
 
 
-def test_the_readmes_example_names_the_schema_and_follows_it() -> None:
-    """The address in it is the schema's own, on main, where this file is."""
+def test_the_readmes_examples_name_their_schemas_and_follow_them() -> None:
+    """There is one of the config file and one of a layout file."""
     readme = (ROOT / "README.md").read_text()
-    [example] = re.findall(r'```json\n(\{\n  "\$schema".*?\n\})\n```', readme, re.DOTALL)
-    config = json.loads(example)
-    assert not list(Draft7Validator(SCHEMA).iter_errors(config))
-    assert config["$schema"] == SCHEMA["$id"]
-    repository, _, path = SCHEMA["$id"].partition("/main/")
-    assert repository == "https://raw.githubusercontent.com/Machai-Kydoimos/claude-statusline"
-    assert ROOT / path == FILE
+    examples = re.findall(r'```json\n(\{\n  "\$schema".*?\n\})\n```', readme, re.DOTALL)
+    for schema, example in zip((SCHEMA, LAYOUT_SCHEMA), map(json.loads, examples), strict=True):
+        assert not list(Draft7Validator(schema).iter_errors(example))
+        assert example["$schema"] == schema["$id"]
+
+
+@pytest.mark.parametrize("file", sorted((ROOT / "layouts").iterdir()), ids=lambda file: file.stem)
+def test_the_gallery_follows_the_layout_schema(file: Path) -> None:
+    """Each names the schema, so that a copy of it is completed and checked as well."""
+    layout = json.loads(file.read_text())
+    assert not list(Draft7Validator(LAYOUT_SCHEMA).iter_errors(layout))
+    assert layout["$schema"] == LAYOUT_SCHEMA["$id"]
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        [],
+        {},
+        {"rows": [["cost"]], "columns": [["cost"]]},
+        {"rows": ["cost"]},
+        {"rows": []},
+        {"rows": [["contxt"]]},
+        {"rows": [["5h.spend"]]},
+        {"rows": [["cost"]], "color": "red"},
+        {"rows": [["cost"]], "separator": 5},
+        {"rows": [["cost"]], "pack": "yes"},
+        {"columns": [["cost"]], "pack": True},
+        {"columns": [["cost", "fill"]]},
+    ],
+)
+def test_both_flag_a_mistake_in_a_layout(layout: object, runtime_dir: Path) -> None:
+    """All but a name listed twice, which only the script finds."""
+    assert list(Draft7Validator(LAYOUT_SCHEMA).iter_errors(layout))
+    (runtime_dir / "layouts").mkdir()
+    (runtime_dir / "layouts" / "mine.json").write_text(json.dumps(layout))
+    assert script_says(runtime_dir, {"layout": "mine"})["problems"]
 
 
 def test_set_keeps_the_schemas_address(runtime_dir: Path) -> None:

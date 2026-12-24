@@ -21,11 +21,32 @@
       "default": "full"
     },
     "layout": {
-      "description": "How it is arranged. lines: a line per question; compact: the lines packed into as few as fit; columns: the lines side by side, given about 120 columns. Without it, lean and minimal are compact and the other levels lines.",
-      "enum": [
-        "lines",
-        "compact",
-        "columns"
+      "description": "Where the segments stand: one of the script's own layouts, or the name of a file of yours, layouts/<name>.json beside this one. Without it, lean and minimal are compact and the other levels lines.",
+      "anyOf": [
+        {
+          "enum": [
+            "lines",
+            "compact",
+            "columns",
+            "split",
+            "single",
+            "panel",
+            "budget"
+          ],
+          "enumDescriptions": [
+            "One line per question: where, session, usage, account.",
+            "The lines packed into as few as fit, ┃ between them.",
+            "The lines side by side, a segment to a row; from about 120 columns.",
+            "Two rows: the work on the left, the model and the limits on the right.",
+            "One row: the model and the context on the left, the limits on the right.",
+            "Three columns: the work, this session, the limits; from about 80 columns.",
+            "Three rows, money first: this session, this prompt, the last hour, today."
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        }
       ]
     },
     "show": {

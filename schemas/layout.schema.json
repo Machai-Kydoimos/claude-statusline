@@ -1,0 +1,145 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/Machai-Kydoimos/claude-statusline/main/schemas/layout.schema.json",
+  "title": "A claude-statusline layout",
+  "description": "Where the status line's segments stand: ~/.config/claude-statusline/layouts/<name>.json, which \"layout\": \"<name>\" in config.json picks. A segment brings its details, and one that no list has does not show.",
+  "type": "object",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "required": [
+        "rows"
+      ]
+    },
+    {
+      "required": [
+        "columns"
+      ]
+    }
+  ],
+  "dependencies": {
+    "pack": [
+      "rows"
+    ]
+  },
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema, for editors. The status line ignores it.",
+      "type": "string"
+    },
+    "description": {
+      "description": "What the layout is for, in a line. /sl and --list show it.",
+      "type": "string"
+    },
+    "rows": {
+      "description": "The rows from the top, each with its names from the left. A row that can't fit even its essentials breaks at its fill.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/name"
+            },
+            {
+              "description": "The space that pushes what follows it to the right",
+              "const": "fill"
+            }
+          ]
+        }
+      }
+    },
+    "columns": {
+      "description": "The columns from the left, each with its names from the top. Where they don't fit side by side, they show as rows.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/definitions/name"
+        }
+      }
+    },
+    "pack": {
+      "description": "Whether to join the rows into as few as fit, ┃ between them.",
+      "type": "boolean",
+      "default": false
+    },
+    "separator": {
+      "description": "What stands between two segments, with a space on each side.",
+      "type": "string",
+      "default": "│"
+    }
+  },
+  "definitions": {
+    "name": {
+      "enum": [
+        "where",
+        "session",
+        "usage",
+        "account",
+        "dir",
+        "repo",
+        "git",
+        "worktree",
+        "pr",
+        "name",
+        "id",
+        "vim",
+        "model",
+        "agent",
+        "remote",
+        "style",
+        "version",
+        "context",
+        "cost",
+        "cache",
+        "diff",
+        "duration",
+        "telemetry",
+        "prompt",
+        "hour",
+        "5h",
+        "today",
+        "7d",
+        "spend",
+        "errors",
+        "notice"
+      ],
+      "enumDescriptions": [
+        "The segments of line 1 that no list names",
+        "The segments of line 2 that no list names",
+        "The segments of line 3 that no list names",
+        "The segments of line 4 that no list names",
+        "The working directory, which follows Claude's cd",
+        "The repository as host/owner/name, linked to its page",
+        "The git branch, with * for uncommitted changes and ↑↓ for commits ahead and behind",
+        "The git worktree, and the branch it was made from",
+        "The open pull or merge request, colored by its review state",
+        "The session's name",
+        "The start of the session's ID, which claude --resume takes; with Loki, a link to its events in Grafana",
+        "The vim mode",
+        "The model, its effort, fast mode and thinking",
+        "The agent that the session runs as",
+        "That remote control is on",
+        "The output style, unless it is the default one",
+        "Claude Code's version",
+        "The context bar, the % of the auto-compact window used, and the tokens of that window",
+        "The session's cost, and its cost per hour",
+        "The prompt cache: its hit ratio, its time to live, and the countdown as that runs out",
+        "The lines added and removed",
+        "How long the session has run, and the API's share of that",
+        "A warning when Loki does not answer",
+        "This prompt's cost and requests",
+        "The cost of the last hour, across sessions",
+        "The 5-hour limit: the share used, and the time to its reset",
+        "Today's cost, across sessions",
+        "The 7-day limit: the share used, and the time to its reset",
+        "The spend limit of a Claude apps gateway",
+        "The API errors of the last hour, by status code",
+        "The update notice for otel-lgtm"
+      ]
+    }
+  }
+}

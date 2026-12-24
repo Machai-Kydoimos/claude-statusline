@@ -240,6 +240,14 @@ class Demo:
         )
         return [Text.from_ansi(LINK.sub("", line)) for line in printed(result).splitlines()]
 
+    def about(self) -> dict[str, str]:
+        """Read what the script says of each of its own layouts."""
+        runtime = Path(tempfile.mkdtemp(dir=self.scratch))
+        args = ("--json",)
+        said = run(STATUSLINE, "", columns=80, runtime_dir=runtime, loki_url=None, args=args)
+        layouts: dict[str, str] = json.loads(printed(said))["layouts_about"]
+        return layouts
+
     def close(self) -> None:
         """Stop the fake Loki."""
         self.loki.server.shutdown()
@@ -317,6 +325,18 @@ def main() -> None:
                 [
                     terminal(demo.lines(level, 132, layout="columns"), 132, level)
                     for level in ("standard", "full")
+                ],
+            )
+
+            # The layouts that arrange the segments anew, each at 120 columns
+            layouts = demo.about()
+            save(
+                "layouts",
+                "claude-statusline: four more layouts, at 120 columns",
+                120,
+                [
+                    terminal(demo.lines("full", 120, layout=name), 120, name, layouts[name])
+                    for name in ("split", "single", "panel", "budget")
                 ],
             )
 

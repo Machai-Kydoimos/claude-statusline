@@ -11,8 +11,8 @@ Each entry names the plugin version it ships, and that version is also tagged
 Releases follow [semantic versioning](https://semver.org). Only a new major version changes
 any of these incompatibly:
 
-- the config file's keys and values;
-- the names `show` takes;
+- the config file's keys and values, and a layout file's;
+- the names that `show` and a layout take;
 - the command-line options, and the fields `--json` prints;
 - the `STATUSLINE_*` variables the README names.
 
@@ -20,9 +20,15 @@ What the lines show, and how they look, can change in any release.
 
 ## 1.2.0 — 2026-12-24
 
-The context says where Claude Code compacts. It ships the `/sl` plugin as statusline-levels
-1.1.1.
+The context says where Claude Code compacts, and a layout can be a file of your own. It ships
+the `/sl` plugin as statusline-levels 1.2.0.
 
+- **Four more layouts.** `split`: two rows, the limits on the right. `single`: one row.
+  `panel`: three columns, from about 80 columns. `budget`: money first.
+- **A layout of your own** is a file in `~/.config/claude-statusline/layouts/`: rows or columns
+  of names, where `fill` pushes the rest of a row to the right edge. `--layout <name>` prints
+  any layout as one, to start from or to share, and
+  [layout.schema.json](schemas/layout.schema.json) lets an editor complete and check it.
 - **The auto-compact window** shows beside the tokens, `148k / 400k` where it was
   `148k / 1M`. The % has counted against that window since Claude Code 2.1.336, so now the
   two agree.
@@ -37,6 +43,8 @@ The context says where Claude Code compacts. It ships the `/sl` plugin as status
 - **The config file has a schema,** [config.schema.json](schemas/config.schema.json). With its
   address in the file's `$schema`, an editor such as VS Code completes the names, says what
   each shows, and marks a mistake. `$schema` used to be an unknown key.
+- **`--json`** says what each layout is for (`layouts_about`), where the files go
+  (`layout_dir`), and whether the layout has a place for a segment (`placed`).
 
 ## 1.1.0 — 2026-12-22
 
