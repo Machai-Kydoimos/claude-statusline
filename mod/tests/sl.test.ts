@@ -43,7 +43,15 @@ function json(cfg: Cfg, extra: Record<string, unknown> = {}): string {
       const own = cfg.show[s.name]
       const at = s.tier === 0 ? 'lean' : s.tier === 1 ? 'standard' : 'full'
 
-      return { ...s, at, shown: own ?? s.tier <= top, by: own === undefined ? null : s.name, note: null }
+      return {
+        name: s.name,
+        line: s.line,
+        tier: s.tier,
+        at,
+        shown: own ?? s.tier <= top,
+        by: own === undefined ? null : s.name,
+        note: null,
+      }
     }),
     problems: [],
     ...extra,
@@ -63,7 +71,7 @@ type Options = {
 
 // The engine and a statusline.sh at SCRIPT holding `start`; returns what ran and was asked
 function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exitCode, onAsk }: Options = {}) {
-  const cfg: Cfg = JSON.parse(JSON.stringify(start)) as Cfg
+  const cfg: Cfg = { ...start, show: { ...start.show } }
   const runs: string[][] = []
   const envs: Record<string, string>[] = [] // what each run was given beside the session's own
   const asked: Question[] = []
@@ -121,6 +129,7 @@ const VIEW = { isFullscreen: false, columns: 100 }
 const typed = (args = '') => ({ command: 'sl', args, origin: { kind: 'composer' as const }, presentation: VIEW })
 const done = (ran: Ran) => ({ ...ran, isStdoutTruncated: false, isStderrTruncated: false })
 const sets = (runs: string[][]) => runs.filter(r => r[2] === '--set').map(r => r.slice(3))
+const dialog = (questions: unknown[]) => ({ tool: 'AskUserQuestion', questions })
 
 test('bare /sl offers every level and sets the pick', async ($, on) => {
   const { runs, asked } = engine(on, { show: {} }, { pick: 'lean' })
@@ -143,13 +152,12 @@ test('the dialog is drawn with each level described, its own questions alone', a
 
     return next(e)
   })
-  const props = (questions: unknown[]) => ({ tool: 'AskUserQuestion', questions })
   const draw = async (questions: unknown[]) => {
     const ui = await $.ui.mount({
       plugin: 'statusline-levels',
       surface: 'terminal',
       component: 'AskUserQuestion',
-      props: props(questions),
+      props: dialog(questions),
     })
     await ui.unmount()
   }
@@ -160,13 +168,16 @@ test('the dialog is drawn with each level described, its own questions alone', a
                    options: [{ label: 'lean', description: 'theirs' }, { label: 'b', description: '' }] }]
   await draw(other)
 
-  const [ours, theirs] = drawn as { options: { label: string; description: string }[] }[][]
-  expect(ours?.[0]?.options.map(o => o.description)).toEqual([
-    'One line: the model, the context, the rate limits and any warning.',
-    'The essentials of all four lines, packed into one or two.',
-    'All four lines without the extras, about 100 columns wide.',
-    'Everything, on all four lines. (now)',
-  ])
+  const [ours, theirs] = drawn
+  expect(ours).toHaveLength(1)
+  expect(ours?.[0]).toMatchObject({
+    options: [
+      { description: 'One line: the model, the context, the rate limits and any warning.' },
+      { description: 'The essentials of all four lines, packed into one or two.' },
+      { description: 'All four lines without the extras, about 100 columns wide.' },
+      { description: 'Everything, on all four lines. (now)' },
+    ],
+  })
   expect(theirs).toEqual(other)
 })
 
@@ -384,6 +395,16 @@ test('says how to fix a missing or too old script', async ($, on) => {
   expect((await $.command.run(typed('lean'))).text).toBe(
     `no script at ${SCRIPT}. Install it (tools/install.sh), or name it in STATUSLINE_SCRIPT.`,
   )
+})
+
+test("another program's answer is not taken for the script's", async ($, on) => {
+  const { runs } = engine(on, { show: {} }, { extra: { segments: 'none' } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('lean'))).text).toBe(
+    `${SCRIPT} --json printed something other than its config`,
+  )
+  expect(sets(runs)).toEqual([])
 })
 
 test('an old script without --json is named as such', async ($, on) => {

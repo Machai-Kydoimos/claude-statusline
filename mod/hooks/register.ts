@@ -69,6 +69,10 @@ const HELP = [
 
 const answer = (text: string): Answer => ({ text, isTextDisplayOnly: true })
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
 let projectDir = '' // the session's folder, for $CLAUDE_PROJECT_DIR in a statusLine command
 
 // The question being asked, with a description per option: $.ui.ask takes bare labels,
@@ -78,6 +82,14 @@ type Question = {
   question: string
   options: { label: string; description?: string }[]
   [more: string]: unknown
+}
+function isQuestion(value: unknown): value is Question {
+  return (
+    isRecord(value) &&
+    typeof value.question === 'string' &&
+    Array.isArray(value.options) &&
+    value.options.every(option => isRecord(option) && typeof option.label === 'string')
+  )
 }
 
 export const register: Register = on => {
@@ -97,8 +109,8 @@ export const register: Register = on => {
   // description. Any other question is drawn as it came.
   on('ui.render', { component: 'AskUserQuestion', plugin: '*' }, async ($, e, next) => {
     const asking = describing
-    const [first, ...rest] = e.props.questions as Question[]
-    if (asking === undefined || first?.question !== asking.question) return next(e)
+    const [first, ...rest] = e.props.questions
+    if (asking === undefined || !isQuestion(first) || first.question !== asking.question) return next(e)
     const options = first.options.map(o => ({ ...o, description: asking.about[o.label] ?? o.description ?? '' }))
 
     return next({ ...e, props: { ...e.props, questions: [{ ...first, options }, ...rest] } })
@@ -241,7 +253,7 @@ function unknown(word: string, candidates: readonly string[]): string {
   const near = candidates
     .map(candidate => ({ candidate, d: distance(word, candidate) }))
     .filter(({ d }) => d <= (word.length > 4 ? 2 : 1))
-    .sort((a, b) => a.d - b.d)[0]
+    .toSorted((a, b) => a.d - b.d)[0]
 
   return `no ${word} here${near ? `: did you mean ${near.candidate}?` : ''} (/sl help)`
 }
@@ -363,6 +375,13 @@ function and(words: readonly string[]): string {
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
 }
 
+// A segment's name, starred where a show key decided it
+function starred(s: Segment): { width: number; text: string } {
+  const text = `${s.name}${s.by ? '*' : ''}`
+
+  return { width: text.length, text }
+}
+
 // /sl list: each line's names, shown then hidden, in the order the levels add them. A
 // command's answer is drawn without styles, so the words say it, not a color.
 function overview(config: Config, view: View, home: string): string {
@@ -375,15 +394,10 @@ function overview(config: Config, view: View, home: string): string {
       : config.config
     : 'no config file yet'
   const out = [`${config.level}${from} · ${config.layout} layout · Loki ${config.loki ? 'on' : 'off'} · ${where}`]
-  const word = (s: Segment) => {
-    const text = `${s.name}${s.by ? '*' : ''}`
-
-    return { width: text.length, text }
-  }
   for (const line of config.lines) {
-    const segments = config.segments.filter(s => s.line === line).sort((a, b) => a.tier - b.tier)
-    const shown = segments.filter(s => s.shown).map(word)
-    const hidden = segments.filter(s => !s.shown).map(word)
+    const segments = config.segments.filter(s => s.line === line).toSorted((a, b) => a.tier - b.tier)
+    const shown = segments.filter(s => s.shown).map(starred)
+    const hidden = segments.filter(s => !s.shown).map(starred)
     out.push(...wrap(line.padEnd(9), shown.length ? shown : [{ width: 6, text: '(none)' }], view.columns))
     if (hidden.length) out.push(...wrap(`${' '.repeat(9)}hidden: `, hidden, view.columns))
   }
@@ -433,11 +447,7 @@ async function findScript($: EngineInterface): Promise<Script> {
       .replace(/\$(?:HOME\b|\{HOME\})/g, () => home)
       .replace(/\$(?:CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR\})/g, () => project)
   const setting = await $.settings.read({ key: 'statusLine' }).catch(() => undefined)
-  const words = shellWords(
-    typeof setting === 'object' && setting !== null && 'command' in setting
-      ? String((setting as { command: unknown }).command)
-      : '',
-  )
+  const words = shellWords(isRecord(setting) && typeof setting.command === 'string' ? setting.command : '')
 
   const env: Record<string, string> = {}
   for (const word of words) {
@@ -509,5 +519,20 @@ async function read($: EngineInterface, script: Script): Promise<Config> {
   }
   if (listed.code !== 0) throw new Error(listed.err || `${script.path} --json exited ${listed.code}`)
 
-  return JSON.parse(listed.out) as Config
+  const config: unknown = JSON.parse(listed.out)
+  if (!isConfig(config)) throw new Error(`${script.path} --json printed something other than its config`)
+
+  return config
+}
+
+// Enough of it to tell the script's answer from another program's
+function isConfig(value: unknown): value is Config {
+  return (
+    isRecord(value) &&
+    typeof value.level === 'string' &&
+    typeof value.layout === 'string' &&
+    isRecord(value.show) &&
+    isRecord(value.groups) &&
+    [value.lines, value.segments, value.problems].every(list => Array.isArray(list))
+  )
 }

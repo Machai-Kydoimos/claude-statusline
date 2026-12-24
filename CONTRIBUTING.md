@@ -105,8 +105,8 @@ bun run lint
 ```
 
 Without the types, Oxlint reports that it can't find the module `claude-code`.
-`.oxlintrc.json` turns on its default rules and a few more; the rest are mostly taste, and
-some contradict others.
+`.oxlintrc.json` turns on its default rules, the `suspicious` and `perf` ones, and a few more;
+the rest are mostly taste, and some contradict others.
 
 ### CI and Dependabot
 
