@@ -34,7 +34,8 @@ uv run python tests/statusline.py live-2.1.353.json --columns 120   # one render
 ```
 
 The tests feed the payloads in `tests/payloads/` to the scripts. Each run gets its own
-`XDG_RUNTIME_DIR`, config file and fake Loki, so the real config never reaches a test.
+`XDG_RUNTIME_DIR`, config file, Claude Code settings and fake Loki, and none of the variables
+that the script reads, so nothing of yours reaches a test.
 `tests/golden.json` holds the full level's output, byte for byte, for every payload at five
 widths with Loki up and down, at a fixed clock; it was first recorded from the script as it
 stood before levels existed. After an intended change, rewrite it with
@@ -271,7 +272,9 @@ to one run at a time.
 Running the script by hand with an old payload writes that payload's `prompt_id` into the
 session's prompt file. Point `XDG_RUNTIME_DIR` and `XDG_STATE_HOME` at a scratch directory,
 and `STATUSLINE_CONFIG` at a scratch file, when testing. `STATUSLINE_SESSION_START` (epoch
-seconds) stands in for the transcript's birth time, and `STATUSLINE_NOW` fixes the clock.
+seconds) stands in for the transcript's birth time, `STATUSLINE_NOW` fixes the clock, and
+`STATUSLINE_MANAGED_DIR` stands in for the folder of an organization's settings,
+`/etc/claude-code` on Linux.
 
 ## History
 

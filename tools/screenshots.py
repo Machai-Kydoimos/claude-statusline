@@ -118,7 +118,7 @@ def demo_payload(project: Path) -> JsonObject:
     """Describe the made-up session, in the shape Claude Code 2.1.353 sends.
 
     It is an hour and twelve minutes in, with an open PR, a warm prompt cache and both rate
-    limits.
+    limits. Its context counts against the 400k that Claude Code picks for a 1M model.
     """
     return {
         "session_id": "3f9c2a71-5b8e-4d2a-9c41-7e5d0b6a8f12",
@@ -149,14 +149,14 @@ def demo_payload(project: Path) -> JsonObject:
             "total_lines_removed": 37,
         },
         "context_window": {
-            "total_input_tokens": 91_000,
-            "total_output_tokens": 12_000,
-            "context_window_size": 200_000,
+            "total_input_tokens": 164_803,
+            "total_output_tokens": 900,
+            "context_window_size": 1_000_000,
             "current_usage": {
                 "input_tokens": 3,
                 "output_tokens": 900,
                 "cache_creation_input_tokens": 2_400,
-                "cache_read_input_tokens": 66_000,
+                "cache_read_input_tokens": 162_400,
             },
             "used_percentage": 41,
             "remaining_percentage": 59,
@@ -176,7 +176,7 @@ def demo_payload(project: Path) -> JsonObject:
             "last_miss_at": NOW - 1_500,
             "last_miss_cause": "ttl_expired",
             "miss_causes": {"ttl_expired": 1},
-            "recache_tokens_if_cold": 68_400,
+            "recache_tokens_if_cold": 164_800,
         },
         "fast_mode": False,
         "thinking": {"enabled": True},

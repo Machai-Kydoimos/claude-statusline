@@ -41,10 +41,11 @@ Each line answers one question:
    to the session's events in Grafana) · vim mode · model, effort, fast mode and thinking ·
    agent · remote · output style · Claude Code's version.
 3. **This session:** a context bar and the share of the auto-compact window used, counted
-   as `/context` counts it, so the bar turns red before Claude compacts · tokens / window,
-   the share of the whole window and the last request's growth · cost and burn rate · the
-   prompt cache: hit ratio, time to live, a warning when it has gone cold, and misses by
-   cause · lines added and removed · duration, and the API's share of it.
+   as `/context` counts it · tokens / that window, [where Claude Code
+   compacts](#when-claude-code-compacts), the share of the whole window and the last
+   request's growth · cost and burn rate · the prompt cache: hit ratio, time to live, a
+   countdown as that runs out, a warning when it has gone cold, and misses by cause · lines
+   added and removed · duration, and the API's share of it.
 4. **Across sessions:** this prompt's cost and requests · the last hour · the 5-hour limit ·
    today, by source · the 7-day limit · API errors in the last hour · an update notice. Each
    limit shows its use, the time to its reset, its spend, the pace that would last until
@@ -65,11 +66,40 @@ Claude Code cuts a status line that is wider than the terminal less four columns
 it with `…` (measured on 2.1.351 and 2.1.353). So every segment has a tier: 0 essential, 1
 useful, 2 extra, 3 redundant. When a line is too wide, it drops its highest tier first,
 rightmost first, until it fits, and never ends in a cut-off segment. A detail, such as a
-limit's spend, goes before the segment it belongs to.
+limit's spend, goes before the segment it belongs to. The compaction point shows with the
+useful ones but goes with the extras, since it hardly ever changes.
 
-![The full level at 140, 100 and 64 columns: at 100 the cache history, the lines changed,
-today's breakdown and the 7-day spend go; at 64 the repository, the session ID, the cache,
-this prompt and the 5-hour spend go too](docs/widths.svg)
+![The full level at 140, 100 and 64 columns: at 100 today's breakdown and the 7-day spend go;
+at 64 the repository, the session ID, the context's details, the cache, this prompt and the
+5-hour spend go too](docs/widths.svg)
+
+### When Claude Code compacts
+
+```text
+ctx ███░░░░░░░ 37% 148k / 400k · compacts ~367k (15% of 1M) +3.8k
+```
+
+Claude Code compacts a conversation by itself, 33k tokens short of its auto-compact window.
+For a current model with a 1M context that window is 400k, unless you set another with
+`/autocompact`. The % and the bar count against it, so the bar turns red 29k tokens before a
+400k window compacts. A 200k window compacts first, on yellow.
+
+- **With auto-compaction off,** the line says `auto-compact off`, and the % counts against
+  the model's whole window.
+- **A conversation left alone** is compacted sooner, after about 55 minutes, if it holds
+  200k tokens or more and its cache lasts an hour. The cache then counts down to that:
+  `cache 97% compacts in 8m (300k)`.
+- **Models before 4.6,** and 4.6 with a 1M window, compact only once their context is full, so
+  no point shows, unless you set a window for them.
+- **A resumed conversation** counts against the whole window until its first reply, and has
+  no point until then.
+
+Claude Code sends the % but neither the window nor the point. The script finds them in Claude
+Code's settings files and variables, and shows a window only if it agrees with the %. It
+can't see a flag or a policy that a server sends. So with `--autocompact 500k` the line
+shows `/ 1M` and no point, and where such a flag or policy has turned auto-compaction off,
+it still names a point near the window's end. Before Claude Code 2.1.336 the % counted
+against the whole window, so no point shows there.
 
 ## Install
 
@@ -95,7 +125,7 @@ cd claude-statusline && tools/install.sh
 ```
 
 That installs `main`, which CI tests on every change. To install a release instead, check
-out its tag first (`git checkout v1.1.0`), or download its source from the [releases
+out its tag first (`git checkout v1.2.0`), or download its source from the [releases
 page](https://github.com/Machai-Kydoimos/claude-statusline/releases) and run its
 `tools/install.sh`. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
@@ -213,7 +243,7 @@ request is made.
 | --- | --- | --- | --- |
 | `where` | `dir` `git` | `worktree` `pr` | `dir.project` `dir.added` `repo` |
 | `session` | `vim` `model` `agent` | `name` `remote` `version` | `id` `style` |
-| `usage` | `context`; `cache` when cold, `cost` without rate limits | `cost` `cache` | `context.growth` `context.share` `cache.history` `diff` `duration` |
+| `usage` | `context`; `cache` when cold, `cost` without rate limits | `context.compact` `cost` `cache` | `context.growth` `context.share` `cache.history` `diff` `duration` |
 | `account` | `telemetry` `5h` `5h.out` `today` `7d` `7d.out` `spend` `errors`; `notice` for a security or pending fix | `prompt` `5h.spend` `today.parts` `7d.spend`; `notice` when the check is stale | `prompt.parts` `hour` `5h.allowance` `7d.allowance` `notice` |
 
 Without rate limits in the payload (API billing), the session cost counts as essential.
@@ -240,7 +270,7 @@ With `"layout": "columns"`, the lines stand side by side: a column per question,
 a row. It suits `standard` and `full` in a terminal about 120 columns wide or more:
 
 - **It shows more.** Lines leave space empty beside the short ones. At 132 columns, the full
-  level leaves out 8 of this session's segments as lines and 1 as columns.
+  level leaves out 9 of this session's segments as lines and 3 as columns.
 - **It takes a row or two more,** usually four to six where lines take four. `lean` and
   `minimal` would be mostly blank cells, so `compact` suits them better.
 
@@ -310,8 +340,9 @@ command.
 
 ## What it reads, writes and sends
 
-- **Reads** the session JSON Claude Code pipes to it, its config file, and `git status`
-  in Claude's working directory.
+- **Reads** the session JSON Claude Code pipes to it, its config file, `git status` in
+  Claude's working directory, and three values from Claude Code's settings files: the
+  auto-compact window, and whether auto-compaction and idle compaction are on.
 - **Writes** small state files in `$XDG_RUNTIME_DIR`, which a reboot clears. With Loki,
   it also keeps each session's cost, summed up to an hour ago, in
   `~/.local/state/claude-statusline/`, so that a session resumed months later costs no more
@@ -337,9 +368,9 @@ claude plugin update statusline-levels@machai-kydoimos-statusline
 `install.sh` keeps each file it replaces as `<name>.bak-<date>`, and moves the new one into
 place by renaming it, so a session never reads a half-written script. `/sl` updates only
 when its version goes up, and new sessions get the update. To stay on a release
-rather than follow `main`, check out its tag in your clone (`git checkout v1.1.0`) before
+rather than follow `main`, check out its tag in your clone (`git checkout v1.2.0`) before
 `tools/install.sh`, and add the marketplace at that tag:
-`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.1.0`.
+`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.2.0`.
 
 Added `/sl` before 1.0.0? Its marketplace was renamed then: see the
 [changelog](CHANGELOG.md#from-before-100) to move it over.

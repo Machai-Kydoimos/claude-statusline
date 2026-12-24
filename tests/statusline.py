@@ -42,6 +42,13 @@ MINUTE = 60
 HOUR = 60 * MINUTE
 DAY = 24 * HOUR
 
+# The variables a run gets only from its test. The script reads Claude Code's own too, which
+# a Claude Code session that the tests run in would set.
+SET_BY_TESTS = re.compile(r"STATUSLINE_|CLAUDE_|DISABLE_(AUTO_)?COMPACT$")
+
+# What /autocompact 700k had saved in the live payloads' sessions, whose % counts against it
+SAVED_700K: JsonObject = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 700_000}}}
+
 # The only escapes Claude Code draws in a status line: SGR styles and OSC 8 links.
 ESCAPES = re.compile(r"\x1b\[[0-9;:]*m|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)")
 
@@ -178,6 +185,7 @@ class Setup(TypedDict, total=False):
 
     loki_url: str | None
     config: Mapping[str, object] | str | None
+    settings: Mapping[str, object] | str | None
     args: tuple[str, ...]
     env: Mapping[str, str]
 
@@ -188,26 +196,35 @@ def run(
     """Run a status line script with an isolated runtime, cache, state dir, config and Loki.
 
     The config file is runtime_dir/config.json, written from `config` when given; the real
-    one is never read. `loki_url` sets STATUSLINE_LOKI_URL, by default to an address where
+    one is never read. Nor are Claude Code's settings: the user's are
+    runtime_dir/claude/settings.json, written from `settings`, and an organization's are in
+    runtime_dir/managed. `loki_url` sets STATUSLINE_LOKI_URL, by default to an address where
     nothing answers; None leaves the variable unset, so the file's "loki" applies. `args`
-    go to the script, and `env` over its environment, into which no STATUSLINE_* variable
-    comes from the one the tests run in.
+    go to the script, and `env` over its environment, into which no variable that
+    SET_BY_TESTS matches comes from the one the tests run in.
     """
     cache = runtime_dir / "cache"
     cache.mkdir(exist_ok=True)
+    claude = runtime_dir / "claude"
+    claude.mkdir(exist_ok=True)
     config_file = runtime_dir / "config.json"
-    config = setup.get("config")
-    if config is not None:
-        config_file.write_text(config if isinstance(config, str) else json.dumps(config))
+    for file, given in (
+        (config_file, setup.get("config")),
+        (claude / "settings.json", setup.get("settings")),
+    ):
+        if given is not None:
+            file.write_text(given if isinstance(given, str) else json.dumps(given))
     loki_url = setup.get("loki_url", "http://127.0.0.1:1/unreachable")
     env = {
-        **{k: v for k, v in os.environ.items() if not k.startswith("STATUSLINE_")},
+        **{k: v for k, v in os.environ.items() if not SET_BY_TESTS.match(k)},
         "COLUMNS": str(columns),
         "LINES": "40",
         "XDG_RUNTIME_DIR": str(runtime_dir),
         "XDG_CACHE_HOME": str(cache),
         "XDG_STATE_HOME": str(runtime_dir / "state"),
         "STATUSLINE_CONFIG": str(config_file),
+        "STATUSLINE_MANAGED_DIR": str(runtime_dir / "managed"),
+        "CLAUDE_CONFIG_DIR": str(claude),
         **({} if loki_url is None else {"STATUSLINE_LOKI_URL": loki_url}),
         **setup.get("env", {}),
     }

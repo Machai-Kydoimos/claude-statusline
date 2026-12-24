@@ -59,10 +59,9 @@ def asked(loki: FakeLoki) -> set[str]:
 
 
 def test_the_full_level_renders_byte_for_byte_as_recorded() -> None:
-    """With the defaults, and Loki's URL in the config file, nothing may change.
+    """With the defaults, and Loki's URL in the config file, nothing changes unnoticed.
 
-    tests/golden.json holds main's renders from before levels existed (5bab313, only its
-    clock made settable). To accept an intended change, see tests/goldens.py.
+    To accept an intended change, see tests/goldens.py.
     """
     expected = json.loads(GOLDEN.read_text())
     actual = renders()

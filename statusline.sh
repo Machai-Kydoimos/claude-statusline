@@ -8,10 +8,10 @@
 #                  from) · PR/MR
 #   2: session   — name · ID (a link to its events in Grafana) · vim · model, effort,
 #                  fast, thinking · agent · remote · output style · version
-#   3: this session — context (bar and % of the auto-compact window, tokens / window,
-#                  share of the window, last request's growth) · cost + burn · prompt
-#                  cache (state, then misses by cause, tokens re-cached, rebuilds) ·
-#                  lines ± · duration
+#   3: this session — context (bar and % of the auto-compact window, tokens / that window,
+#                  where Claude Code compacts, share of the whole window, last request's
+#                  growth) · cost + burn · prompt cache (state, then misses by cause,
+#                  tokens re-cached, rebuilds) · lines ± · duration
 #   4: across sessions, narrow to wide — this prompt (requests; agents, aux) · last
 #                  hour · the 5-hour limit (used, countdown, spend, allowance, run-out
 #                  projection) · today (headless, agents, aux) · the 7-day limit (the
@@ -28,6 +28,7 @@
 # on its own, so its tier is never below its anchor's. Columns drop by tier too, to
 # fit the terminal's height as well (see emit_columns). The config's level shows the
 # tiers up to its own, and its "show" turns named segments on or off (Configuration).
+# A 7th argument is the tier to drop with, where that is not the tier to show with.
 #
 # Source and history: https://github.com/Machai-Kydoimos/claude-statusline, whose git
 # log goes back to the single-line version of June 2026. Its tools/install.sh copies
@@ -37,7 +38,7 @@
 
 # The release this file belongs to, as CHANGELOG.md names it. --version answers before
 # the bash check below, so a copy can say which release it is under any bash.
-VERSION=1.1.0
+VERSION=1.2.0
 if [ "${1:-}" = --version ]; then printf 'claude-statusline %s\n' "$VERSION"; exit 0; fi
 
 # bash 5 or later, which macOS does not ship (its bash is 3.2). This runs before
@@ -115,8 +116,8 @@ SEGMENTS=(
   worktree:where:1 pr:where:1
   name:session:1 id:session:2 vim:session:0 model:session:0 agent:session:0
   remote:session:1 style:session:2 version:session:1
-  context:usage:0 context.share:usage:3 context.growth:usage:2 cost:usage:1 cache:usage:1
-  cache.history:usage:2 diff:usage:2 duration:usage:2
+  context:usage:0 context.compact:usage:1 context.share:usage:3 context.growth:usage:2
+  cost:usage:1 cache:usage:1 cache.history:usage:2 diff:usage:2 duration:usage:2
   telemetry:account:0 prompt:account:1 prompt.parts:account:2 hour:account:2
   5h:account:0 5h.spend:account:1 5h.allowance:account:2 5h.out:account:0
   today:account:0 today.parts:account:1 7d:account:0 7d.spend:account:1
@@ -487,13 +488,25 @@ humanize_ago() {
   fi
 }
 
-# ── Helper: token count → "950" / "122k" / "1.2M" ─────────────────────────────
+# ── Helper: token count → "950" / "3.8k" / "122k" / "1.2M" ────────────────────
 humanize_tokens() {
   local n=$1
   if   [ "$n" -ge 1000000 ]; then printf '%d.%dM' $(( n / 1000000 )) $(( n % 1000000 / 100000 ))
-  elif [ "$n" -ge 1000 ];    then printf '%dk' $(( n / 1000 ))
+  elif [ "$n" -ge 10000 ];   then printf '%dk' $(( n / 1000 ))
+  elif [ "$n" -ge 1000 ];    then printf '%d.%dk' $(( n / 1000 )) $(( n % 1000 / 100 ))
   else                            printf '%d' "$n"
   fi
+}
+
+# ── Helper: a window's size → "400k" / "1M" / "1.5M", into a variable ─────────
+window_label() {   # <var> <tokens>
+  local n unit=k
+  if (( $2 >= 1000000 )); then
+    unit=M; printf -v n '%d.%06d' $(( $2 / 1000000 )) $(( $2 % 1000000 ))
+  else
+    printf -v n '%d.%03d' $(( $2 / 1000 )) $(( $2 % 1000 ))
+  fi
+  printf -v "$1" '%g%s' "$n" "$unit"
 }
 
 # ── Helper: the columns a text takes on screen, as TEXT_W ────────────────────
@@ -531,16 +544,17 @@ text_width() {
   done
 }
 
-# ── Segment collection: seg <line> <tier> <name> <visible-text> <rendered-text> [glue]
-# A non-empty 6th argument glues the segment to the one before it (see the header). The
-# config decides first, by name and tier, and a glued detail goes when its anchor does.
+# ── Segment collection: seg <line> <tier> <name> <visible-text> <rendered-text> [glue] [drop]
+# A non-empty 6th argument glues the segment to the one before it, and a 7th is the tier it
+# drops with (see the header). The config decides first, by name and tier, and a glued
+# detail goes when its anchor does.
 P1=(); W1=(); T1=(); G1=()
 P2=(); W2=(); T2=(); G2=()
 P3=(); W3=(); T3=(); G3=()
 P4=(); W4=(); T4=(); G4=()
 ANCHOR=(0 0 0 0 0)            # per line: whether its last unglued segment was kept
 seg() {
-  local ln="$1" tier="$2" name="$3" vis="$4" ren="$5" glue=0
+  local ln="$1" tier="$2" name="$3" vis="$4" ren="$5" glue=0 drop="${7:-$2}"
   [ -n "${6:-}" ] && glue=1
   [ -n "${SEG_TIER[$name]+x}" ] || PROBLEMS+=("unregistered segment '${name}'")
   if [ "$SHOW_N" -eq 0 ]; then      # the level alone (a detail's tier is never below its anchor's)
@@ -554,10 +568,10 @@ seg() {
   fi
   text_width "$vis"
   case "$ln" in
-    1) P1+=("$ren"); W1+=("$TEXT_W"); T1+=("$tier"); G1+=("$glue") ;;
-    2) P2+=("$ren"); W2+=("$TEXT_W"); T2+=("$tier"); G2+=("$glue") ;;
-    3) P3+=("$ren"); W3+=("$TEXT_W"); T3+=("$tier"); G3+=("$glue") ;;
-    4) P4+=("$ren"); W4+=("$TEXT_W"); T4+=("$tier"); G4+=("$glue") ;;
+    1) P1+=("$ren"); W1+=("$TEXT_W"); T1+=("$drop"); G1+=("$glue") ;;
+    2) P2+=("$ren"); W2+=("$TEXT_W"); T2+=("$drop"); G2+=("$glue") ;;
+    3) P3+=("$ren"); W3+=("$TEXT_W"); T3+=("$drop"); G3+=("$glue") ;;
+    4) P4+=("$ren"); W4+=("$TEXT_W"); T4+=("$drop"); G4+=("$glue") ;;
   esac
 }
 
@@ -689,11 +703,37 @@ emit_columns() {
   done
 }
 
+# ── Claude Code's settings files, for line 3's compaction point ──────────────
+# The payload says neither when Claude Code compacts nor whether it does, but its settings
+# files do. They are listed here as Claude Code ranks them, the one that wins first: the
+# managed settings (each drop-in over the ones before it, and all of them over the main
+# file), the project's local file, its shared file, and the user's. The local file sits at
+# the repository's root, or for a worktree at the main checkout's. jq reads them from disk
+# and hands back three values, so nothing else in them reaches a command line or a variable.
+# No file shows a flag (--settings, --autocompact) or a policy sent by a server or by MDM.
+settings=() drop_ins=()
+managed=/etc/claude-code
+case $OSTYPE in darwin*) managed="/Library/Application Support/ClaudeCode" ;; esac
+managed=${STATUSLINE_MANAGED_DIR-$managed}               # for tests
+for f in "$managed"/managed-settings.d/*.json; do drop_ins=("$f" "${drop_ins[@]}"); done
+project=${CLAUDE_PROJECT_DIR:-} root=${CLAUDE_PROJECT_DIR:-}
+while [[ $root == /* && ! -e $root/.git ]]; do root=${root%/*}; done
+if [ -f "$root/.git" ] && IFS= read -r f < "$root/.git" && [[ $f == "gitdir: "*/.git/worktrees/* ]]; then
+  f=${f#gitdir: } f=${f%/.git/worktrees/*}
+  [[ $f == /* ]] || f=$root/$f
+  root=$f
+fi
+for f in "${drop_ins[@]}" "$managed/managed-settings.json" \
+         "${root:-$project}/.claude/settings.local.json" "$project/.claude/settings.json" \
+         "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
+  [ -f "$f" ] && [ -r "$f" ] && settings+=(--rawfile "settings$(( 1000 + ${#settings[@]} ))" "$f")
+done
+
 # ── Parse all JSON fields in a single jq call ────────────────────────────────
 # The variables it sets, declared because ShellCheck cannot see inside eval. A name
 # missing here is flagged where it is used unguarded (SC2154); one nothing uses any
 # more is flagged here (SC2034).
-declare model_name session_id prompt_id transcript cc_version session_name vim_mode \
+declare model_name model_id session_id prompt_id transcript cc_version session_name vim_mode \
         current_dir project_dir added_dirs wt_name wt_from repo_host repo_owner repo_name \
         effort thinking fast_mode agent_name out_style remote_sid \
         pr_num pr_state pr_kind pr_url used_pct ctx_tokens ctx_size ctx_new \
@@ -701,6 +741,7 @@ declare model_name session_id prompt_id transcript cc_version session_name vim_m
         pc_observed pc_warm pc_ttl pc_hit pc_misses pc_rebuilds pc_miss_tok pc_miss_at \
         pc_causes pc_cause pc_detail pc_expires pc_recache \
         five_pct five_reset week_pct week_reset spend_pct spend_reset \
+        ac_counts ac_on ac_saved ac_idle \
         cfg_level cfg_layout cfg_loki cfg_show cfg_probs
 # NOTE: (x // "") would turn `false` into "" — jq's // treats false as absent,
 # so fast_mode / prompt_cache.warm would read as unset exactly when they matter.
@@ -708,8 +749,8 @@ declare model_name session_id prompt_id transcript cc_version session_name vim_m
 # no output into "" too, so one odd field cannot stop the fields after it. Control
 # characters are stripped: this text is printed to the terminal.
 # Cache-miss causes are Claude Code's 18 names, shortened; a name added later
-# passes through unchanged.
-eval "$(printf '%s' "$input" | jq -r --arg cfg "$cfg_text" "$CFG_JQ"'
+# passes through unchanged. Of Claude Code's settings, a file that is not JSON is skipped.
+eval "$(printf '%s' "$input" | jq -r --arg cfg "$cfg_text" "${settings[@]}" "$CFG_JQ"'
   def v(x): [try x catch null][0] | (if . == null then "" else . end) | tostring
             | gsub("[[:cntrl:]]"; "") | @sh;
   def cause: {ttl_expired_5m: "ttl-5m", ttl_expired_1h: "ttl-1h", tools_changed: "tools",
@@ -726,7 +767,14 @@ eval "$(printf '%s' "$input" | jq -r --arg cfg "$cfg_text" "$CFG_JQ"'
   def system: .system_char_delta | (if . > 0 then "+" elif . < 0 then "−" else "" end)
               + (if . < 0 then 0 - . else . end | if . >= 1000 then "\(. / 100 | round / 10)k"
                  else tostring end) | "system \(.) chars";
+  # A setting, from the first file that has it. A model is looked up by its canonical name,
+  # without a provider, a date or [1m] around it, as Claude Code does.
+  ($ARGS.named | [to_entries | sort_by(.key)[] | select(.key | startswith("settings"))
+                  | .value | fromjson? | objects]) as $files
+  | def setting(f): [$files[] | f | values][0];
+    def canon: [match("claude-[a-z]+-[0-9]+(-[0-9]{1,2})?(?![0-9])").string][0] // .;
   "model_name="    + v(.model.display_name),
+  "model_id="      + v(.model.id),
   "session_id="    + v(.session_id),
   "prompt_id="     + v(.prompt_id),
   "transcript="    + v(.transcript_path),
@@ -785,6 +833,15 @@ eval "$(printf '%s' "$input" | jq -r --arg cfg "$cfg_text" "$CFG_JQ"'
   "week_reset="    + v(.rate_limits.seven_day.resets_at),
   "spend_pct="     + v(.rate_limits.spend_limit.used_percentage),
   "spend_reset="   + v(.rate_limits.spend_limit.resets_at),
+  # ac_counts: whether used_percentage counts against the auto-compact window, as it has
+  # since 2.1.336
+  "ac_counts="     + v(.version | [split(".")[] | tonumber] >= [2, 1, 336]),
+  "ac_on="         + v(setting(.autoCompactEnabled)),
+  "ac_idle="       + v(setting(.idleCompaction)),
+  "ac_saved="      + v((.model.id | canon) as $m
+                       | setting((.modelSettings | objects | to_entries[]
+                                  | select(.key | canon == $m) | .value | objects
+                                  | .autoCompactWindow), .autoCompactWindow) | numbers),
   cfgvars
 ' 2>/dev/null)"
 cfg_load
@@ -1006,14 +1063,58 @@ fi
 
 # ══ LINE 3: this session ══════════════════════════════════════════════════
 
-# Context window: bar and % of the auto-compact window, tokens / window, share of
-# the window, growth. Since 2.1.336 used_percentage counts total_input_tokens (input
-# + cache writes + cache reads of the last request) against the auto-compact window,
-# as /context does, so the bar turns red ~70k before a 700k window compacts. It is
-# a whole number; the token count beside it is exact. The share of the whole window
+# Auto-compaction: on or off, the window it goes by, and the point where it comes, which is
+# 33,000 tokens short of that window (what /context calls the autocompact buffer: the same
+# at 100k, 200k, 400k and 1M on 2.1.358, and compactions while working came at 368k to 377k
+# of 400k). The payload has none of these. The window is the first of these sizes that
+# agrees with used_percentage: the one CLAUDE_CODE_AUTO_COMPACT_WINDOW sets, the one saved
+# in the settings, the 400k that Claude Code picks by itself for a 1M model, the whole
+# window. If none agrees (a size given with --autocompact, say), it stays unknown.
+truthy() { [[ ${1,,} =~ ^(1|true|yes|on)$ ]]; }
+ac_off=""
+if [ "$ac_on" = false ] || truthy "${DISABLE_AUTO_COMPACT:-}" || truthy "${DISABLE_COMPACT:-}"; then
+  ac_off=1
+fi
+win="" compact_at=""
+find_window() {   # <used %, a whole number> → win and compact_at, empty when unknown
+  local pct=$1 size=${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-} trigger lo hi i w sizes
+  [[ $ac_counts == true && $pct =~ ^[1-9][0-9]*$ && $ctx_tokens =~ ^[1-9][0-9]*$ &&
+     $ctx_size =~ ^[1-9][0-9]*$ ]] || return 0
+  case $size in *[kK]) size=${size%?}000 ;; *[mM]) size=${size%?}000000 ;; esac
+  sizes=("$size" "$ac_saved" 400000 "$ctx_size")
+  # The sizes that round to this %: over lo, up to hi
+  lo=$(( ctx_tokens * 200 / (2 * pct + 1) )) hi=$(( ctx_tokens * 200 / (2 * pct - 1) ))
+  for i in "${!sizes[@]}"; do
+    w=${sizes[i]}
+    [[ $w =~ ^[1-9][0-9]{0,9}$ ]] || continue
+    (( w >= 100000 )) || w=100000                        # as Claude Code takes a smaller one
+    (( w <= ctx_size )) || w=$ctx_size
+    if (( w > lo && w <= hi )); then win=$w; break; fi
+  done
+  [ -n "$win" ] || return 0
+  # With no window set, models before 4.6, and 4.6 with 1M, run to their limit instead
+  if (( i > 1 && win == ctx_size )); then
+    [[ $model_id =~ claude-(3|[a-z]+-4([^-]|-[0-5]|$)) ]] && return 0
+    [[ $model_id =~ claude-[a-z]+-4-6 ]] && (( ctx_size > 200000 )) && return 0
+  fi
+  (( compact_at = win - 33000 ))
+  trigger=${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-}           # % of the window, to compact sooner
+  if [[ $trigger =~ ^[1-9][0-9]?$ ]] && (( win * trigger / 100 < compact_at )); then
+    (( compact_at = win * trigger / 100 ))
+  fi
+  (( compact_at > 0 )) || compact_at=""
+}
+
+# Context window: bar and % of the auto-compact window, tokens / that window, where Claude
+# Code compacts, share of the whole window, growth. Since 2.1.336 used_percentage counts
+# total_input_tokens (input + cache writes + cache reads of the last request) against the
+# auto-compact window, as /context does, so the bar turns red before Claude Code compacts:
+# 29k before on a 400k window, 75k on 700k. (A window under 213k compacts first, on yellow.)
+# It is a whole number; the token count beside it is exact. The share of the whole window
 # is a redundant tier-3 detail, the first to drop, and left out where the two agree
 # (a window that compacts at full size). No 200k marker: Claude 4.6 and later price
 # the whole 1M window at the standard rate.
+declare win_h full_h             # set by window_label, which ShellCheck cannot follow
 if [ -n "$used_pct" ]; then
   bar=$(progress_bar "$used_pct")
   color=$(color_by_pct "$used_pct")
@@ -1025,16 +1126,27 @@ if [ -n "$used_pct" ]; then
     ctx_vis="${ctx_vis} ${tok_h}"
     ctx_ren="${ctx_ren} ${color}${tok_h}${RESET}"
   fi
-  if [ -n "$ctx_size" ]; then
-    size_h=$(awk -v s="$ctx_size" 'BEGIN { if (s >= 1000000) printf "%gM", s/1000000; else printf "%gk", s/1000 }')
-    ctx_vis="${ctx_vis} / ${size_h}"
-    ctx_ren="${ctx_ren}${DIM} / ${size_h}${RESET}"
+  [ -n "$ac_off" ] || find_window "$pct_str"
+  if [[ $ctx_size =~ ^[1-9][0-9]*$ ]]; then
+    window_label full_h "$ctx_size"
+    window_label win_h "${win:-$ctx_size}"
+    ctx_vis="${ctx_vis} / ${win_h}"
+    ctx_ren="${ctx_ren}${DIM} / ${win_h}${RESET}"
   fi
   seg 3 0 context "$ctx_vis" "$ctx_ren"
+  # A resumed session counts against the whole window until its first reply, which is also
+  # when prompt_cache appears, so its compaction point waits for that. It hardly ever
+  # changes, so on a narrow line it drops with the extras, ahead of the cost and the cache.
+  if [ -n "$ac_off" ]; then
+    seg 3 1 context.compact "· auto-compact off" "${DOT} ${DIM}auto-compact off${RESET}" glue 2
+  elif [ -n "$compact_at" ] && [ -n "$pc_observed" ]; then
+    at_h=$(humanize_tokens "$compact_at")
+    seg 3 1 context.compact "· compacts ~${at_h}" "${DOT} ${DIM}compacts${RESET} ~${at_h}" glue 2
+  fi
   if [ "${ctx_tokens:-0}" -gt 0 ] 2>/dev/null && [ "${ctx_size:-0}" -gt 0 ] 2>/dev/null; then
     full_pct=$(( (ctx_tokens * 100 + ctx_size / 2) / ctx_size ))   # rounded, like used_percentage
     [ "$full_pct" != "$pct_str" ] &&
-      seg 3 3 context.share "(${full_pct}% of ${size_h})" "${DIM}(${full_pct}% of ${size_h})${RESET}" glue
+      seg 3 3 context.share "(${full_pct}% of ${full_h})" "${DIM}(${full_pct}% of ${full_h})${RESET}" glue
   fi
   # Growth: what the last request added, the tokens it sent uncached or wrote to the
   # cache. A tool result that bloats the context shows here first. After a cache miss
@@ -1067,6 +1179,9 @@ fi
 # the system prompt did), then expected rebuilds — compaction and tool-result
 # clearing — which are not misses.
 pc_shown=""
+idle_min=${CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS:-}        # the context that idle compaction needs
+[[ $idle_min =~ ^[1-9][0-9]{0,9}$ ]] || idle_min=200000
+(( idle_min >= 100000 )) || idle_min=100000
 if [ "$pc_observed" = "true" ]; then
   if [ "$pc_warm" = "false" ]; then
     # Cold because the TTL ran out (expires_at in the past) or because the last
@@ -1086,11 +1201,17 @@ if [ "$pc_observed" = "true" ]; then
     hit_pct=$(awk -v h="$pc_hit" 'BEGIN { printf "%.0f", h * 100 }')
     hcolor=$(color_by_pct_inv "$hit_pct")
     pc_vis="cache ${hit_pct}%"; pc_ren="${DIM}cache${RESET} ${hcolor}${hit_pct}%${RESET}"
-    # Under 10 minutes of TTL left, the countdown matters more than the TTL label
-    warn=""
+    # Under 10 minutes of TTL left, the countdown matters more than the TTL label. A long
+    # conversation left alone is compacted first, about 5 minutes before a 1-hour TTL runs
+    # out (31 times, 54 to 56 minutes after the last request), so it counts down to that.
+    warn="" warn_of="cold in"
     if [ -n "$pc_expires" ]; then
       left=$(( pc_expires - now ))
-      if [ "$left" -gt 0 ] && [ "$left" -lt 600 ]; then
+      if [ "$pc_ttl" = 1h ] && [ "$left" -gt 300 ] && [ "$left" -lt 900 ] &&
+         [ "$ac_counts" = true ] && [ -z "$ac_off" ] && [ "$ac_idle" != false ] &&
+         [ "${ctx_tokens:-0}" -ge "$idle_min" ] 2>/dev/null; then
+        warn=$(humanize_until $(( pc_expires - 300 ))) warn_of="compacts in"
+      elif [ "$left" -gt 0 ] && [ "$left" -lt 600 ]; then
         warn=$(humanize_until "$pc_expires")
       fi
     fi
@@ -1098,7 +1219,7 @@ if [ "$pc_observed" = "true" ]; then
       if [ -n "$pc_recache" ] && [ "$pc_recache" -gt 0 ] 2>/dev/null; then
         warn="${warn} ($(humanize_tokens "$pc_recache"))"     # what going cold would re-cache
       fi
-      pc_vis="${pc_vis} cold in ${warn}"; pc_ren="${pc_ren} ${FG_YELLOW}cold in ${warn}${RESET}"
+      pc_vis="${pc_vis} ${warn_of} ${warn}"; pc_ren="${pc_ren} ${FG_YELLOW}${warn_of} ${warn}${RESET}"
     elif [ -n "$pc_ttl" ]; then
       pc_vis="${pc_vis} ${pc_ttl}"; pc_ren="${pc_ren} ${DIM}${pc_ttl}${RESET}"
     fi
