@@ -104,6 +104,8 @@ fi
 #         the level. A detail never shows without its segment.
 # loki    the Loki query endpoint line 4 sums; without one, those figures are left out.
 #         Through Grafana's datasource proxy, it also links line 2's session ID.
+# A "$schema" is for editors, which complete and check the file by it; it is ignored here.
+# A new name goes into schemas/config.schema.json too.
 # `statusline.sh --list` shows every name and what the config does with it, and
 # `--json` the same for programs (the /sl command); `statusline.sh --set level=lean
 # cache=false` writes the file (name= removes a key).
@@ -163,7 +165,7 @@ CFG_JQ='
                              | if type == "boolean" then tostring else "?" end)") | join(" ")
                        else "" end | @sh),
         "cfg_probs=" + ([($c.show // {} | select(type != "object") | "show is not an object"),
-                         ($c | keys_unsorted - ["level", "layout", "show", "loki"] | .[]
+                         ($c | keys_unsorted - ["$schema", "level", "layout", "show", "loki"] | .[]
                           | "unknown key \u0027\(clean)\u0027")] | join(", ") | @sh)
       end;'
 cfg_parse() {   # the file's text → cfg_* (a render gets them from its payload call)

@@ -53,6 +53,10 @@ The live payloads had their IDs and paths replaced before they were committed. D
 with any payload you add: a capture holds your session ID, your paths and your project's
 name.
 
+A new level, layout or segment goes into `schemas/config.schema.json` as well, with a line on
+what it shows, which editors display. `tests/test_schema.py` checks that the schema has the
+script's names, and flags the mistakes that the script does.
+
 ### Linters
 
 `tests/test_lint.py` runs six linters over the whole repository, so a finding fails the

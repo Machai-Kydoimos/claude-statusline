@@ -1,0 +1,235 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/Machai-Kydoimos/claude-statusline/main/schemas/config.schema.json",
+  "title": "The claude-statusline configuration",
+  "description": "What the status line shows, and how: ~/.config/claude-statusline/config.json. Every key is optional.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema, for editors. The status line ignores it.",
+      "type": "string"
+    },
+    "level": {
+      "description": "How much shows. lean: the essentials; standard: the useful too; full: everything; minimal: lean without the where line and today.",
+      "enum": [
+        "minimal",
+        "lean",
+        "standard",
+        "full"
+      ],
+      "default": "full"
+    },
+    "layout": {
+      "description": "How it is arranged. lines: a line per question; compact: the lines packed into as few as fit; columns: the lines side by side, given about 120 columns. Without it, lean and minimal are compact and the other levels lines.",
+      "enum": [
+        "lines",
+        "compact",
+        "columns"
+      ]
+    },
+    "show": {
+      "description": "Names to show (true) or hide (false), whatever the level: a line, a group, a segment or a segment's detail. The nearest name decides: a segment's own, then its parent's, then its line's and groups'.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "where": {
+          "description": "Line 1: where Claude is working",
+          "type": "boolean"
+        },
+        "session": {
+          "description": "Line 2: which session this is",
+          "type": "boolean"
+        },
+        "usage": {
+          "description": "Line 3: how this session is going",
+          "type": "boolean"
+        },
+        "account": {
+          "description": "Line 4: use across sessions, and the limits",
+          "type": "boolean"
+        },
+        "money": {
+          "description": "Every dollar figure",
+          "type": "boolean"
+        },
+        "limits": {
+          "description": "The 5-hour, 7-day and spend limits",
+          "type": "boolean"
+        },
+        "dir": {
+          "description": "The working directory, which follows Claude's cd",
+          "type": "boolean"
+        },
+        "dir.project": {
+          "description": "The project, when Claude is working outside it",
+          "type": "boolean"
+        },
+        "dir.added": {
+          "description": "How many directories /add-dir has added",
+          "type": "boolean"
+        },
+        "repo": {
+          "description": "The repository as host/owner/name, linked to its page",
+          "type": "boolean"
+        },
+        "git": {
+          "description": "The git branch, with * for uncommitted changes and ↑↓ for commits ahead and behind",
+          "type": "boolean"
+        },
+        "worktree": {
+          "description": "The git worktree, and the branch it was made from",
+          "type": "boolean"
+        },
+        "pr": {
+          "description": "The open pull or merge request, colored by its review state",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The session's name",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The start of the session's ID, which claude --resume takes; with Loki, a link to its events in Grafana",
+          "type": "boolean"
+        },
+        "vim": {
+          "description": "The vim mode",
+          "type": "boolean"
+        },
+        "model": {
+          "description": "The model, its effort, fast mode and thinking",
+          "type": "boolean"
+        },
+        "agent": {
+          "description": "The agent that the session runs as",
+          "type": "boolean"
+        },
+        "remote": {
+          "description": "That remote control is on",
+          "type": "boolean"
+        },
+        "style": {
+          "description": "The output style, unless it is the default one",
+          "type": "boolean"
+        },
+        "version": {
+          "description": "Claude Code's version",
+          "type": "boolean"
+        },
+        "context": {
+          "description": "The context bar, the % of the auto-compact window used, and the tokens of that window",
+          "type": "boolean"
+        },
+        "context.compact": {
+          "description": "Where Claude Code compacts, or that auto-compaction is off",
+          "type": "boolean"
+        },
+        "context.share": {
+          "description": "The share of the model's whole context window used",
+          "type": "boolean"
+        },
+        "context.growth": {
+          "description": "The tokens that the last request added",
+          "type": "boolean"
+        },
+        "cost": {
+          "description": "The session's cost, and its cost per hour",
+          "type": "boolean"
+        },
+        "cache": {
+          "description": "The prompt cache: its hit ratio, its time to live, and the countdown as that runs out",
+          "type": "boolean"
+        },
+        "cache.history": {
+          "description": "The cache misses by cause, and the tokens written again for them",
+          "type": "boolean"
+        },
+        "diff": {
+          "description": "The lines added and removed",
+          "type": "boolean"
+        },
+        "duration": {
+          "description": "How long the session has run, and the API's share of that",
+          "type": "boolean"
+        },
+        "telemetry": {
+          "description": "A warning when Loki does not answer",
+          "type": "boolean"
+        },
+        "prompt": {
+          "description": "This prompt's cost and requests",
+          "type": "boolean"
+        },
+        "prompt.parts": {
+          "description": "What of this prompt's cost was agents' and background requests'",
+          "type": "boolean"
+        },
+        "hour": {
+          "description": "The cost of the last hour, across sessions",
+          "type": "boolean"
+        },
+        "5h": {
+          "description": "The 5-hour limit: the share used, and the time to its reset",
+          "type": "boolean"
+        },
+        "5h.spend": {
+          "description": "The cost since the 5-hour limit last reset",
+          "type": "boolean"
+        },
+        "5h.allowance": {
+          "description": "The pace that would last until the 5-hour limit resets",
+          "type": "boolean"
+        },
+        "5h.out": {
+          "description": "When the 5-hour limit runs out at the current pace",
+          "type": "boolean"
+        },
+        "today": {
+          "description": "Today's cost, across sessions",
+          "type": "boolean"
+        },
+        "today.parts": {
+          "description": "Today's cost by source: headless runs, agents and background requests",
+          "type": "boolean"
+        },
+        "7d": {
+          "description": "The 7-day limit: the share used, and the time to its reset",
+          "type": "boolean"
+        },
+        "7d.spend": {
+          "description": "The cost since the 7-day limit last reset",
+          "type": "boolean"
+        },
+        "7d.allowance": {
+          "description": "The pace that would last until the 7-day limit resets",
+          "type": "boolean"
+        },
+        "7d.out": {
+          "description": "When the 7-day limit runs out at the current pace",
+          "type": "boolean"
+        },
+        "spend": {
+          "description": "The spend limit of a Claude apps gateway",
+          "type": "boolean"
+        },
+        "errors": {
+          "description": "The API errors of the last hour, by status code",
+          "type": "boolean"
+        },
+        "notice": {
+          "description": "The update notice for otel-lgtm",
+          "type": "boolean"
+        }
+      }
+    },
+    "loki": {
+      "description": "The Loki query endpoint that the dollar figures come from. Without it, they are left out.",
+      "type": "string",
+      "pattern": "^https?://\\S+$",
+      "examples": [
+        "http://127.0.0.1:3000/api/datasources/proxy/uid/loki/loki/api/v1/query"
+      ]
+    }
+  }
+}
