@@ -374,7 +374,8 @@ nothing it prints reaches the model.
 
 Bare `/sl` opens Claude Code's own question dialog over the four levels. Its last option,
 "Type something else", takes arguments (`lean +cost`), and several can go together, such as
-`/sl standard columns`. A misspelled name gets the nearest one suggested.
+`/sl standard columns`. A misspelled name gets the nearest one suggested. `/sl layout` opens
+the same dialog over the layouts, your own first, three to a page.
 
 `/sl` changes nothing itself: it runs the status line script's `--json` and `--set`, so
 the names, the checks and the file stay the script's. The script is the one the

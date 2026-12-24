@@ -16,12 +16,19 @@ const ABOUT: Record<Level, string> = {
   full: 'Everything, on all four lines.',
 }
 
-// The layouts are the script's to name (--json lists them); these are what the picker says
+// The layouts are the script's to name and to describe (--json has both, and the files of
+// one's own with them). These are the ones it had when this was written: any other is a file,
+// or newer. The descriptions are for a script from before 1.2.0, which gives none.
 const LAYOUT_ABOUT: Record<string, string> = {
   lines: 'One line per question: where, session, usage, account.',
   compact: 'The lines packed into as few as fit, ┃ between them.',
   columns: 'The lines side by side, a segment to a row; for wide terminals.',
+  split: '',
+  single: '',
+  panel: '',
+  budget: '',
 }
+const isKnown = (layout: string) => Object.hasOwn(LAYOUT_ABOUT, layout)
 const COLUMNS_FROM = 120 // terminal columns; with fewer, a session's essentials may not fit
 
 // What `statusline.sh --json` prints
@@ -31,6 +38,7 @@ type Segment = {
   tier: number
   at: string
   shown: boolean
+  placed?: boolean // whether the layout has a place for it; since 1.2.0
   by: string | null
   note: string | null
 }
@@ -45,6 +53,7 @@ type Config = {
   show: Record<string, boolean>
   levels: string[]
   layouts?: string[] // since 1.1.0
+  layouts_about?: Record<string, string> // since 1.2.0
   lines: string[]
   groups: Record<string, string[]>
   segments: Segment[]
@@ -60,7 +69,7 @@ const HELP = [
   '  /sl show cost version   show names, whatever the level (or: +cost +version)',
   '  /sl hide today money    hide names (or: -today -money)',
   "  /sl reset cost          back to the level's choice; /sl reset alone: all of them",
-  '  /sl columns             set the layout: lines, compact or columns',
+  "  /sl split               set the layout, by its name: the script's or your own",
   "  /sl layout              pick the layout; /sl layout default: back to the level's own",
   '  /sl list                what each line shows and hides; /sl list all: the full table',
   'A name is a line (where, session, usage, account), a group (money, limits), a segment',
@@ -244,7 +253,7 @@ function isLevel(word: string): word is Level {
 
 // A layout this plugin knows and the installed script does not: the plugin updated first
 function outdated(word: string, config: Config): string | undefined {
-  if (!Object.keys(LAYOUT_ABOUT).includes(word) || layouts(config).includes(word)) return undefined
+  if (!isKnown(word) || layouts(config).includes(word)) return undefined
 
   return `the installed statusline.sh has no ${word} layout: install a newer one with tools/install.sh`
 }
@@ -279,7 +288,11 @@ type Option = { label: string; description: string }
 
 // The pick's label, the words typed under Other, or nothing when dismissed (or with
 // nobody to ask, as in a -p run)
-async function ask($: EngineInterface, question: string, options: Option[]): Promise<string | undefined> {
+async function ask(
+  $: EngineInterface,
+  question: string,
+  options: readonly Option[],
+): Promise<string | undefined> {
   describing = { question, about: Object.fromEntries(options.map(o => [o.label, o.description])) }
   try {
     const picked = await $.ui.ask(question, { options: options.map(o => o.label), header: 'Status line' })
@@ -308,19 +321,39 @@ async function fromPicker($: EngineInterface, config: Config): Promise<Plan> {
   return plan(word.split(/\s+/), config) // typed under Other: read as arguments
 }
 
+// One's own files first, then the script's. The dialog takes four options, so more than that
+// come in pages; a name can also be typed under Other on any of them.
+const PAGE = 4
+const MORE = 'more…'
+
 async function pickLayout($: EngineInterface, config: Config): Promise<Settled> {
   const own = config.level === 'lean' || config.level === 'minimal' ? 'compact' : 'lines'
-  const picked = await ask($, `How should the lines sit? Now: ${config.layout}.`, [
-    // The dialog takes four options; any further layout can be typed under Other
-    ...layouts(config)
-      .slice(0, 3)
-      .map(label => ({ label, description: LAYOUT_ABOUT[label] ?? '' })),
-    { label: 'default', description: `The level's own: ${own} for ${config.level}.` },
-  ])
+  const all = layouts(config)
+  const options = [...all.filter(name => !isKnown(name)), ...all.filter(isKnown)].map(label => {
+    const about = config.layouts_about?.[label] ?? LAYOUT_ABOUT[label] ?? ''
+
+    return { label, description: label === config.layout ? `${about} (now)`.trim() : about }
+  })
+  options.push({ label: 'default', description: `The level's own: ${own} for ${config.level}.` })
+  const picked = await askInPages($, `How should the status line stand? Now: ${config.layout}.`, options)
   if (picked === undefined) return { ops: [] }
   const planned = plan(['layout', picked], config)
 
   return 'ask' in planned ? { ops: [] } : planned
+}
+
+async function askInPages(
+  $: EngineInterface,
+  question: string,
+  options: readonly Option[],
+): Promise<string | undefined> {
+  if (options.length <= PAGE) return ask($, question, options)
+  const rest = options.slice(PAGE - 1)
+  const others = rest.map(option => option.label).join(', ')
+  const page = [...options.slice(0, PAGE - 1), { label: MORE, description: `${others}.` }]
+  const picked = await ask($, question, page)
+
+  return picked === MORE ? askInPages($, question, rest) : picked
 }
 
 async function confirmReset($: EngineInterface, config: Config): Promise<Settled> {
@@ -363,6 +396,8 @@ function summary(before: Config, after: Config): string {
   if (hiding.length) parts.push(`hiding ${and(hiding)}`)
   if (freed.length) parts.push(`${and(freed)} back to the level's choice`)
   const lines = [`${parts.join(', ')}.`]
+  const homeless = showing.filter(name => after.segments.some(s => s.name === name && s.placed === false))
+  if (homeless.length) lines.push(`The ${after.layout} layout has no place for ${and(homeless)}.`)
   if (after.level_from === 'STATUSLINE_LEVEL') {
     lines.push(`This session's STATUSLINE_LEVEL decides its level, whatever the file says.`)
   }
@@ -383,7 +418,8 @@ function starred(s: Segment): { width: number; text: string } {
 }
 
 // /sl list: each line's names, shown then hidden, in the order the levels add them. A
-// command's answer is drawn without styles, so the words say it, not a color.
+// command's answer is drawn without styles, so the words say it, not a color. What the layout
+// has no place for comes last, whatever line it is of.
 function overview(config: Config, view: View, home: string): string {
   const from = { config: '', default: ' (the default)', STATUSLINE_LEVEL: ' (from STATUSLINE_LEVEL)' }[
     config.level_from
@@ -394,12 +430,18 @@ function overview(config: Config, view: View, home: string): string {
       : config.config
     : 'no config file yet'
   const out = [`${config.level}${from} · ${config.layout} layout · Loki ${config.loki ? 'on' : 'off'} · ${where}`]
+  const placed = config.segments.filter(s => s.placed !== false)
   for (const line of config.lines) {
-    const segments = config.segments.filter(s => s.line === line).toSorted((a, b) => a.tier - b.tier)
+    const segments = placed.filter(s => s.line === line).toSorted((a, b) => a.tier - b.tier)
     const shown = segments.filter(s => s.shown).map(starred)
     const hidden = segments.filter(s => !s.shown).map(starred)
     out.push(...wrap(line.padEnd(9), shown.length ? shown : [{ width: 6, text: '(none)' }], view.columns))
     if (hidden.length) out.push(...wrap(`${' '.repeat(9)}hidden: `, hidden, view.columns))
+  }
+  const homeless = config.segments.filter(s => s.placed === false && !s.name.includes('.'))
+  if (homeless.length) {
+    const words = homeless.map(({ name }) => ({ width: name.length, text: name }))
+    out.push(...wrap(`not in ${config.layout}: `, words, view.columns))
   }
   const groups = Object.entries(config.groups).map(([name, members]) => `${name}: ${members.join(' ')}`)
   out.push(...wrap('groups'.padEnd(9), [{ width: 0, text: groups.join(' · ') }], view.columns))
