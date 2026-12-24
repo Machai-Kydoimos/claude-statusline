@@ -60,6 +60,9 @@ function json(cfg: Cfg, extra: Record<string, unknown> = {}): string {
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
 type Question = { question: string; options: { label: string; description: string }[] }
+function isQuestion(value: unknown): value is Question {
+  return typeof value === 'object' && value !== null && 'question' in value && 'options' in value
+}
 type Options = {
   pick?: string | string[] // what the question dialog answers, each time it is asked
   extra?: Record<string, unknown> // fields over --json's
@@ -113,7 +116,7 @@ function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exit
   on('tool.call', async (_, e) => {
     if (e.tool !== 'AskUserQuestion') return { deny: 'only questions here' }
     // The types CI checks with, from GitHub, leave out what each tool takes
-    const questions = e.questions as Question[]
+    const questions = Array.isArray(e.questions) ? e.questions.filter(isQuestion) : []
     const [question] = questions
     if (question) asked.push(question)
     if (onAsk) await onAsk(questions)
