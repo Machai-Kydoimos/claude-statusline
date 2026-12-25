@@ -22,9 +22,9 @@ optional dollar figures from Claude Code's own telemetry.
 An unofficial project, not affiliated with Anthropic.
 
 ![Claude Code's prompt with the status line under it, at 132 columns: the directory,
-repository, branch and pull request; the session's name, ID and model; the context bar,
-cost and prompt cache; this prompt's cost, the 5-hour limit, today's spend and the 7-day
-limit](docs/statusline.svg)
+repository, branch and pull request; the session's name, ID and model; the context bar, cost,
+prompt cache, lines changed and duration; this prompt's cost, the 5-hour limit, today's spend
+and the 7-day limit](docs/statusline.svg)
 
 *A made-up session, drawn from the script's own output by `tools/screenshots.py`.*
 
@@ -81,14 +81,15 @@ render takes about 40 ms on a desktop, or 60 ms with Loki.
 
 Claude Code cuts off a status line that is wider than the terminal less four columns, and ends
 it with `…`. So every segment has a tier: 0 essential, 1 useful, 2 extra, 3 redundant. A line
-that is too wide drops its highest tier first, rightmost first, until it fits. A detail, such
-as a limit's spend, goes before the segment it belongs to, and the compaction point goes with
-the extras, since it hardly ever changes. The essentials never drop, so under about 60 columns
-a line can still be cut.
+that is too wide drops its highest tier first, rightmost first, until it fits. One long part
+can leave room for several short ones, so whatever still fits then comes back, lowest tier
+first. A detail, such as a limit's spend, goes before the segment it belongs to, and the
+compaction point goes with the extras, since it hardly ever changes. The essentials never
+drop, so under about 60 columns a line can still be cut.
 
-![The full level at 140, 100 and 64 columns: at 100 the cache history, today's breakdown and
-the 7-day spend go; at 64 the repository, the session ID, the context's details, the cache,
-this prompt and the 5-hour spend go too](docs/widths.svg)
+![The full level at 140, 100 and 64 columns: at 100 the cache history and today's breakdown go;
+at 64 the repository, the session ID, the compaction point, the cache, this prompt and the
+7-day spend go too](docs/widths.svg)
 
 ## Install
 
@@ -115,7 +116,7 @@ cd claude-statusline && tools/install.sh
 ```
 
 That installs `main`, which CI tests on every change. To install a release instead, check
-out its tag first (`git checkout v1.2.0`), or download its source from the [releases
+out its tag first (`git checkout v1.2.1`), or download its source from the [releases
 page](https://github.com/Machai-Kydoimos/claude-statusline/releases) and run its
 `tools/install.sh`. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
@@ -285,7 +286,7 @@ With `"layout": "columns"`, the lines stand side by side: a column per question,
 a row. It suits `standard` and `full` in a terminal about 120 columns wide or more:
 
 - **It shows more.** Lines leave space empty beside the short ones. At 132 columns, the full
-  level leaves out 9 of this session's segments as lines and 3 as columns.
+  level leaves out 7 of this session's segments as lines and 3 as columns.
 - **It takes a row or two more,** usually four to six where lines take four. `lean` and
   `minimal` would be mostly blank cells, so `compact` suits them better.
 
@@ -458,9 +459,9 @@ claude plugin update statusline-levels@machai-kydoimos-statusline
 `install.sh` keeps each file it replaces as `<name>.bak-<date>`, and moves the new one into
 place by renaming it, so a session never reads a half-written script. `/sl` updates only
 when its version goes up, and new sessions get the update. To stay on a release
-rather than follow `main`, check out its tag in your clone (`git checkout v1.2.0`) before
+rather than follow `main`, check out its tag in your clone (`git checkout v1.2.1`) before
 `tools/install.sh`, and add the marketplace at that tag:
-`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.2.0`.
+`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.2.1`.
 
 Added `/sl` before 1.0.0? Its marketplace was renamed then: see the
 [changelog](CHANGELOG.md#from-before-100) to move it over.
