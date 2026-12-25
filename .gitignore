@@ -1,7 +1,7 @@
 # Claude Code per-user, per-project settings (a local statusLine override for testing lives here)
 .claude/settings.local.json
 
-# Oxlint, which bun installs, and the plugin API's types that it reads: Claude Code writes them
+# Oxlint, which bun installs, and the plugin API's types that it reads
 node_modules/
 mod/.claude-plugin/types/
 

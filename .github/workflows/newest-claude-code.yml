@@ -1,0 +1,39 @@
+name: Newest Claude Code
+
+# The /sl plugin with the newest Claude Code, every week, so that a release that breaks it is
+# noticed before a user reports it. No merge waits for it: ci.yml tests each pull request with
+# versions that stay the same.
+#
+# It is not a job in ci.yml, because GitHub disables a workflow that has a schedule after 60
+# days without activity in the repository, for every trigger, and ci.yml's checks are required.
+
+on:
+  schedule:
+    # Monday 04:17 UTC, about when Dependabot's pull requests arrive. In San Francisco it is
+    # still Sunday evening, so no release is likely to be on npm but not yet on GitHub, where
+    # its types come from. GitHub starts runs set for the full hour late.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/newest-claude-code.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  newest:
+    # Not named /sl plugin, which is a check that main requires
+    name: The newest Claude Code
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The version of bun is package.json's packageManager
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: tools/check-plugin.sh latest

@@ -1,6 +1,6 @@
 version: 2
 updates:
-  # The repository's three dependency surfaces: the actions that ci.yml pins to full
+  # The repository's three dependency surfaces: the actions that the workflows pin to full
   # commit SHAs; the test tools and linters that uv.lock pins; and Oxlint, which
   # bun.lock pins. Nothing here ships: the status line itself is bash and jq, and the
   # /sl plugin has no dependencies, so these updates keep CI current rather than patch
