@@ -18,8 +18,8 @@ Fixes go to `main` and into the next release. Report against the latest release,
 ## What runs, and what it reaches
 
 A status line runs often and unattended: every render, every 10 seconds with
-`refreshInterval: 10`, in every session. So this is what the scripts do with what they
-are given.
+`refreshInterval: 10`, in every session. So this is what the script, its installer and its plugin
+do with what they are given.
 
 - **`git status` in Claude's working directory.** The status line runs it to show the
   branch, as Claude Code itself runs git there. A repository's own git configuration can
@@ -35,8 +35,8 @@ are given.
 - **What reaches the shell and the terminal.** Every value from Claude Code's payload and
   from the config and layout files reaches the shell only as an `@sh`-quoted string, and has its
   control characters stripped first, since it ends up printed to the terminal: a session
-  name or an agent's label cannot add terminal escapes of its own (and git allows no
-  control characters in a branch name). A repository
+  name cannot add terminal escapes of its own (and git allows no control characters in a branch
+  name). The plugin strips an agent's name, label and model in the same way. A repository
   gets a link only when its host and path match a strict pattern, and a Loki URL is used
   only when it is an http(s) URL without spaces.
 - **The network.** Nothing, unless the config names a Loki. Then that URL alone: at most
@@ -45,13 +45,13 @@ are given.
   session's ID.
 - **otel-lgtm.** Its Grafana lets anyone in as an admin, with no login, so publish its
   ports on 127.0.0.1 only, as the README's command does.
-- **`tools/install.sh`** writes the two scripts, and the backups of the copies they
-  replace, into `~/.claude/` (or `$CLAUDE_CONFIG_DIR`). It reads `settings.json` and never
-  writes it.
-- **The `/sl` mod** runs the status line script with `--json`, `--list` and `--set`, through
+- **`tools/install.sh`** writes `statusline.sh`, and a backup of the copy it replaces, into
+  `~/.claude/` (or `$CLAUDE_CONFIG_DIR`). It reads `settings.json` and never writes it.
+- **The `/sl` plugin** runs the status line script with `--json`, `--list` and `--set`, through
   Claude Code's process API, and `--set` writes only the config file. It reads the `statusLine`
   setting to find the script. When it is installed, Claude Code warns that a hook "may
   approve or rewrite every tool call": that is its warning for a module it cannot analyze.
-  `claude plugin validate mod` reads the module and lists what it hooks: `session.start`,
-  `command.run` for `/sl`, and `ui.render` for question dialogs, of which it changes only
-  the one `/sl` opens. It hooks no tool call.
+  `claude plugin validate mod` reads the module and lists what it hooks: `session.start`;
+  `command.run` for `/sl`; and `ui.render` for question dialogs, of which it changes only
+  the one `/sl` opens, and for the agent panel's rows, which it draws from what Claude Code
+  says of each agent. It hooks no tool call.

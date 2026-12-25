@@ -34,3 +34,13 @@ def test_the_samples_are_what_the_script_prints(tmp_path: Path) -> None:
         for sample in samples:
             assert sample in rest, (sample, line)
             rest = rest.partition(sample)[2]
+
+
+def test_the_agent_row_is_the_one_the_plugins_tests_expect() -> None:
+    """The plugin's tests run inside Claude Code, so here the row is only looked up in them."""
+    readme = (ROOT / "README.md").read_text()
+    section = readme.partition("\n## Agent panel rows\n")[2].partition("\n## ")[0]
+    [row] = re.findall(r"^```text\n(.*)\n```$", section, re.MULTILINE)
+    assert f"\n  '{row}'\n" in (ROOT / "mod" / "tests" / "agent-row.test.ts").read_text()
+    parts = re.findall(r"^\| `([^`]+)` \|", section, re.MULTILINE)
+    assert " · ".join(parts[:-1]) + f" │ {parts[-1]}" == row

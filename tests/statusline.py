@@ -33,7 +33,6 @@ type Result = subprocess.CompletedProcess[str]
 ROOT = Path(__file__).resolve().parent.parent
 PAYLOADS = Path(__file__).resolve().parent / "payloads"
 STATUSLINE = ROOT / "statusline.sh"
-SUBAGENT_STATUSLINE = ROOT / "subagent-statusline.sh"
 
 # The status line's four lines, by their names in the config.
 LINES = ("where", "session", "usage", "account")
