@@ -1,5 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
+import { agentRow } from './agent-row'
+
 // /sl: how much the claude-statusline status line shows, changed with no model turn and
 // nothing sent to the model. Bare, it opens Claude Code's own picker over the four
 // levels; with arguments it sets the level, the layout and show keys directly. The
@@ -101,7 +103,18 @@ function isQuestion(value: unknown): value is Question {
   )
 }
 
-export const register: Register = on => {
+export const register: Register = (on, { agent_rows: hasAgentRows }) => {
+  // The rows of the agent panel, in the terminal. One that comes with a body is drawn already:
+  // by the subagentStatusLine setting's command, or by a plugin before this one.
+  if (hasAgentRows !== false) {
+    on('ui.render', { component: 'AgentRow', surface: 'terminal' }, async ($, e, next) => {
+      if (e.props.body !== undefined) return next(e)
+      const body = agentRow(e.props, await $.clock.now())
+
+      return next({ ...e, props: { ...e.props, body } })
+    })
+  }
+
   on('session.start', async ($, e, next) => {
     projectDir = e.cwd
     await $.command.register({

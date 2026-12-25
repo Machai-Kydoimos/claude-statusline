@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from statusline import JsonObject, Result
 
 INSTALL = ROOT / "tools" / "install.sh"
-SCRIPTS = ("statusline.sh", "subagent-statusline.sh")
 FRAGMENT: JsonObject = json.loads((ROOT / "settings-fragment.json").read_text())
 [VERSION] = re.findall(r"^VERSION=(\S+)$", STATUSLINE.read_text(), re.MULTILINE)
 
@@ -52,10 +51,9 @@ def test_installs_into_a_claude_folder_not_made_yet(tmp_path: Path) -> None:
     """
     result = install(tmp_path)
     assert result.returncode == 0, result.stderr
-    for name in SCRIPTS:
-        installed = tmp_path / ".claude" / name
-        assert installed.read_bytes() == (ROOT / name).read_bytes()
-        assert installed.stat().st_mode & stat.S_IXUSR
+    installed = tmp_path / ".claude" / "statusline.sh"
+    assert installed.read_bytes() == STATUSLINE.read_bytes()
+    assert installed.stat().st_mode & stat.S_IXUSR
     assert "runs no status line yet" in result.stderr
     named = rf"^statusline\.sh: installed {re.escape(VERSION)} \([0-9a-f]{{7,}}"
     assert re.search(named, result.stdout, re.MULTILINE), result.stdout
@@ -76,8 +74,7 @@ def test_installs_from_a_release_download(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     named = rf"^statusline\.sh: installed {re.escape(VERSION)}$"
     assert re.search(named, result.stdout, re.MULTILINE), result.stdout
-    for name in SCRIPTS:
-        assert (home / ".claude" / name).read_bytes() == (ROOT / name).read_bytes()
+    assert (home / ".claude" / "statusline.sh").read_bytes() == STATUSLINE.read_bytes()
 
 
 def test_a_dry_run_changes_nothing(tmp_path: Path) -> None:
@@ -98,7 +95,7 @@ def test_keeps_the_copy_it_replaces(tmp_path: Path) -> None:
     assert [b.read_text() for b in claude.glob("statusline.sh.bak-*")] == [
         "# an older status line\n"
     ]
-    assert (claude / "statusline.sh").read_bytes() == (ROOT / "statusline.sh").read_bytes()
+    assert (claude / "statusline.sh").read_bytes() == STATUSLINE.read_bytes()
 
 
 @pytest.mark.parametrize(
@@ -134,3 +131,21 @@ def test_notes_on_the_status_line_setting(
     else:
         assert len(notes) == 1, notes
         assert note in notes[0]
+
+
+@pytest.mark.parametrize(
+    ("script", "noted"),
+    [("~/.claude/subagent-statusline.sh", True), ("~/bin/my-agents.sh", False)],
+    ids=["ours", "their-own"],
+)
+def test_notes_the_setting_that_keeps_the_plugin_from_the_agent_rows(
+    tmp_path: Path, script: str, *, noted: bool
+) -> None:
+    """The /sl plugin leaves the agent rows to that setting for as long as it is there."""
+    claude = tmp_path / ".claude"
+    claude.mkdir()
+    rows = {"type": "command", "command": f"bash {script}"}
+    (claude / "settings.json").write_text(json.dumps({**FRAGMENT, "subagentStatusLine": rows}))
+    result = install(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert ("Agent panel rows" in result.stderr) == noted

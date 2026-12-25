@@ -6,13 +6,14 @@ The [README](README.md) is for using them.
 
 ## Trying a change
 
-`.claude/settings.json` points the sessions started in this folder at the working copies,
+`.claude/settings.json` points the sessions started in this folder at the working copy,
 via `$CLAUDE_PROJECT_DIR`, so a change shows here at once while other sessions keep the
-installed version. Claude Code picks up edits to the scripts at the next render, with no
-restart.
+installed version. Claude Code picks up edits to the script at the next render, with no
+restart. For the plugin, start the session with `claude --plugin-dir mod` (see [The `/sl`
+mod](#the-sl-mod)).
 
 ```sh
-tools/install.sh -n   # what would change, as a diff per file
+tools/install.sh -n   # what would change, as a diff
 tools/install.sh      # install for every session
 ```
 
@@ -22,9 +23,9 @@ release alone. It first checks the syntax and renders every payload fixture with
 default config, since a broken status line blanks every session at once. Afterwards it
 says if the config file is missing or has problems, and if `settings.json` runs no status
 line, or one other than `settings-fragment.json`'s (`~/` there matches the home folder
-spelled out). It keeps each file it replaces as `<name>.bak-<date>` and renames the new
-copy into place rather than overwriting the old one, because bash reads a script while
-running it, and every session runs this one every 10 s.
+spelled out). It keeps the copy it replaces as `statusline.sh.bak-<date>` and renames the
+new one into place rather than overwriting it, because bash reads a script while running it,
+and every session runs this one every 10 s.
 
 ## Tests
 
@@ -33,7 +34,7 @@ uv run pytest                                                       # all checks
 uv run python tests/statusline.py live-2.1.353.json --columns 120   # one render, with line widths
 ```
 
-The tests feed the payloads in `tests/payloads/` to the scripts. Each run gets its own
+The tests feed the payloads in `tests/payloads/` to `statusline.sh`. Each run gets its own
 `XDG_RUNTIME_DIR`, config file, Claude Code settings and fake Loki, and none of the variables
 that the script reads, so nothing of yours reaches a test.
 `tests/golden.json` holds the full level's output, byte for byte, for every payload at five
@@ -146,7 +147,9 @@ Dependabot has no security updates.
 ## The /sl mod
 
 `mod/` holds `statusline-levels`, and `.claude-plugin/marketplace.json` makes the repository
-its marketplace, `machai-kydoimos-statusline`. `claude plugin validate mod` checks the
+its marketplace, `machai-kydoimos-statusline`. In `mod/hooks`, `register.ts` is the module that
+Claude Code loads, and all of `/sl`; `agent-row.ts` writes a row of the agent panel. The README
+shows the row that `mod/tests/agent-row.test.ts` expects. `claude plugin validate mod` checks the
 manifest and type-checks the module, `claude plugin test mod` runs its tests (`mod/tests/`)
 against Claude Code's own test kit, and `claude --plugin-dir mod` starts a session with this
 folder's copy loaded, reloaded on every save.

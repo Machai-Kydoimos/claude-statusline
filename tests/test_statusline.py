@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Richard Graham. MIT License: see LICENSE.
-"""Run statusline.sh and subagent-statusline.sh on payloads, as Claude Code runs them.
+"""Run statusline.sh on payloads, as Claude Code runs it.
 
 Known defects are strict xfails: when a fix lands, the test passes, strict turns that into a
 failure, and the marker has to come off with the fix.
@@ -25,13 +25,11 @@ from statusline import (
     LINES,
     MINUTE,
     STATUSLINE,
-    SUBAGENT_STATUSLINE,
     SUMS,
     command,
     load,
     printed,
     render,
-    run,
     shown,
     visible,
     width,
@@ -492,47 +490,6 @@ def test_the_first_prompt_after_a_resume_is_bounded(runtime_dir: Path, loki: Fak
     shown_at(payload, runtime_dir, loki, started)
     prompt = [rng for rng, _ in sums(loki)["prompt"]]
     assert all(rng == pytest.approx(DAY + 2 * MINUTE, abs=5) for rng in prompt), prompt
-
-
-def test_subagent_rows(runtime_dir: Path) -> None:
-    """Each task gets a row with its ID, the figures it has and, unless it runs, its status."""
-    now_ms = int(time.time() * 1000)
-    payload = {
-        "session_id": "x",
-        "columns": 140,
-        "tasks": [
-            {
-                "id": "a1",
-                "name": "web-fetch",
-                "agentType": "web-fetch",
-                "status": "running",
-                "label": "Fetching the statusline docs",
-                "startTime": now_ms - 65_000,
-                "model": "claude-opus-5-5",
-                "effort": "max",
-                "contextWindowSize": 1_000_000,
-                "tokenCount": 50_035,
-                "tokenSamples": [40_000, 45_000, 50_035],
-            },
-            {"id": "a2", "status": "completed", "tokenCount": 0},
-        ],
-    }
-    result = run(SUBAGENT_STATUSLINE, json.dumps(payload), columns=140, runtime_dir=runtime_dir)
-    rows = [json.loads(line) for line in printed(result).splitlines()]
-    assert [row["id"] for row in rows] == ["a1", "a2"]
-    assert all(row["content"] for row in rows)  # an empty content would hide the row
-    first, second = (visible(row["content"]) for row in rows)
-    for expected in [
-        "web-fetch",
-        "Opus 5.5 max",
-        "↓50k tok (ctx ≤5% of 1M)",
-        "+1k/s",
-        "1m05s",
-        "│ Fetching the statusline docs",
-    ]:
-        assert expected in first, (expected, first)
-    assert "running" not in first
-    assert second == "agent · completed"
 
 
 def update_notice(runtime_dir: Path, text: str, age: float = 0) -> None:

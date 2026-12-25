@@ -29,7 +29,8 @@ and the 7-day limit](docs/statusline.svg)
 *A made-up session, drawn from the script's own output by `tools/screenshots.py`.*
 
 **[Install](#install)** · [Configure](#configuration) · [Layouts](#layouts) ·
-[The /sl command](#the-sl-command) · [What it reads and sends](#what-it-reads-writes-and-sends)
+[The /sl command](#the-sl-command) · [Agent rows](#agent-panel-rows) ·
+[What it reads and sends](#what-it-reads-writes-and-sends)
 
 ## What it shows
 
@@ -116,14 +117,14 @@ cd claude-statusline && tools/install.sh
 ```
 
 That installs `main`, which CI tests on every change. To install a release instead, check
-out its tag first (`git checkout v1.2.1`), or download its source from the [releases
+out its tag first (`git checkout v1.3.0`), or download its source from the [releases
 page](https://github.com/Machai-Kydoimos/claude-statusline/releases) and run its
 `tools/install.sh`. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
-`install.sh` copies `statusline.sh` and `subagent-statusline.sh` into `~/.claude/` (or
-`$CLAUDE_CONFIG_DIR`), after checking that both render their test input, and says what
-else is needed. Then point Claude Code at the script in `~/.claude/settings.json`, in place of
-any `statusLine` there (the same keys are in `settings-fragment.json`):
+`install.sh` copies `statusline.sh` into `~/.claude/` (or `$CLAUDE_CONFIG_DIR`), after
+checking that it renders its test input, and says what else is needed. Then point Claude Code
+at the copy in `~/.claude/settings.json`, in place of any `statusLine` there (the same key is
+in `settings-fragment.json`):
 
 ```json
 {
@@ -149,8 +150,9 @@ the hint instead, name Homebrew's bash: `"command": "/opt/homebrew/bin/bash
 
 ### Adding /sl
 
-`/sl` changes the configuration from Claude Code's prompt (see [The `/sl`
-command](#the-sl-command)). At the prompt of a session:
+A plugin adds `/sl`, which changes the configuration from Claude Code's prompt (see [The `/sl`
+command](#the-sl-command)), and rows for the agent panel that say more (see [Agent panel
+rows](#agent-panel-rows)). At the prompt of a session:
 
 ```text
 /plugin install statusline-levels --marketplace Machai-Kydoimos/claude-statusline
@@ -408,26 +410,33 @@ against the whole window, so no point shows there.
 
 ## Agent panel rows
 
-`subagent-statusline.sh` draws each row of Claude Code's agent panel: name · model and
-effort · tokens (with the share of the context they fill) · tokens per second · elapsed ·
-status │ what the agent is doing. To use it, add the `subagentStatusLine` key beside
-`statusLine` in `~/.claude/settings.json`:
+The plugin that [adds `/sl`](#adding-sl) also draws the rows of Claude Code's agent panel, which
+shows under the prompt while agents work:
 
-```json
-{
-  "subagentStatusLine": {
-    "type": "command",
-    "command": "bash ~/.claude/subagent-statusline.sh"
-  }
-}
+```text
+scout · Haiku 5.5 medium · ↓33k tok (ctx ≤4% of 1M) · +1.3k/s · $0.04 · 1m05s │ Reading the tests
 ```
 
-Claude Code runs it every 5 seconds while an agent works (measured on 2.1.353), but
-`subagentStatusLine` is deprecated "in favor of mods and will stop working in a future
-release", and a notice at startup says so. When it stops, the rows fall back to Claude
-Code's own. The plan, then or before: rebuild it as a mod that hooks `ui.render` for
-`AgentRow`, which also carries each agent's own cost. The main status line stays a
-command.
+| You see | It means |
+| --- | --- |
+| `scout` | The agent's name, or its type when it has none. |
+| `Haiku 5.5 medium` | Its model, and the effort its last request was sent with. |
+| `↓33k tok (ctx ≤4% of 1M)` | The tokens it has used, and the most of its context they can fill. |
+| `+1.3k/s` | How fast those tokens grow, over the last minute or so. |
+| `$0.04` | What it has cost, by Claude Code's estimate. Agents it starts are not in it. |
+| `1m05s` | How long ago it started. |
+| `Reading the tests` | What it is doing. |
+
+An agent that isn't running says so before the `│`, such as `waiting` (for one it started) or
+`idle`. The figures refresh every 5 seconds. In a narrow terminal the growth goes first, then the
+share of the context, the effort and the cost, so that what the agent is doing still shows.
+
+To keep Claude Code's own rows, turn *Agent rows* off in `/config`. The plugin draws them in the
+terminal alone: the desktop app and VS Code keep their own.
+
+Before 1.3.0 a script drew them, `subagent-statusline.sh`, for the `subagentStatusLine` setting,
+which Claude Code has deprecated. The plugin leaves the rows to that setting for as long as it is
+there. So take it out of `~/.claude/settings.json`, and delete the script from `~/.claude/`.
 
 ## What it reads, writes and sends
 
@@ -457,20 +466,20 @@ claude plugin marketplace update machai-kydoimos-statusline
 claude plugin update statusline-levels@machai-kydoimos-statusline
 ```
 
-`install.sh` keeps each file it replaces as `<name>.bak-<date>`, and moves the new one into
-place by renaming it, so a session never reads a half-written script. `/sl` updates only
+`install.sh` keeps the copy it replaces as `statusline.sh.bak-<date>`, and moves the new one into
+place by renaming it, so a session never reads a half-written script. The plugin updates only
 when its version goes up, and new sessions get the update. To stay on a release
-rather than follow `main`, check out its tag in your clone (`git checkout v1.2.1`) before
+rather than follow `main`, check out its tag in your clone (`git checkout v1.3.0`) before
 `tools/install.sh`, and add the marketplace at that tag:
-`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.2.1`.
+`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.3.0`.
 
 Added `/sl` before 1.0.0? Its marketplace was renamed then: see the
 [changelog](CHANGELOG.md#from-before-100) to move it over.
 
-To remove it all: take the `statusLine` and `subagentStatusLine` keys out of
-`~/.claude/settings.json`; delete the scripts and their backups from `~/.claude/`, then
-`~/.config/claude-statusline/` and `~/.local/state/claude-statusline/`; and run
-`claude plugin marketplace remove machai-kydoimos-statusline`, which uninstalls `/sl` too.
+To remove it all: take the `statusLine` key out of `~/.claude/settings.json`; delete
+`statusline.sh` and its backups from `~/.claude/`, then `~/.config/claude-statusline/` and
+`~/.local/state/claude-statusline/`; and run
+`claude plugin marketplace remove machai-kydoimos-statusline`, which uninstalls the plugin too.
 
 ## Contributing
 

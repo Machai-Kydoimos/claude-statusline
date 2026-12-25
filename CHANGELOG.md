@@ -18,6 +18,28 @@ any of these incompatibly:
 
 What the lines show, and how they look, can change in any release.
 
+## 1.3.0 — 2026-12-25
+
+The `/sl` plugin draws the agent panel's rows, in place of a script and of a setting that Claude
+Code has deprecated. It ships the plugin as statusline-levels 1.3.0.
+
+- **The agent panel's rows come with the plugin,** with nothing to set, and with each agent's
+  cost. `/config` turns them off.
+- **To move over,** update the plugin, take `subagentStatusLine` out of
+  `~/.claude/settings.json`, and delete `~/.claude/subagent-statusline.sh`, which this repository
+  no longer has. That ends the notice at startup that the setting is deprecated. While it is
+  there, the plugin leaves the rows to it.
+- **In a narrow terminal** the rows drop their least useful figures first, so that what the agent
+  is doing still shows.
+- **Fixed in the rows:**
+  - An agent waiting for one of its own says `waiting`, where it said `completed`.
+  - The effort is the one the agent's requests are sent with, and no longer missing for an agent
+    that has the session's.
+  - The share of the context is rounded up, since it is the most it can be, and stops at 100%:
+    19.1k tokens of 1M are `≤2%`, not `≤1%`.
+  - The growth per second leaves out the agent's opening prompt, which made one that had only
+    just started seem busy.
+
 ## 1.2.1 — 2026-12-25
 
 A row uses the width it has. The `/sl` plugin stays at statusline-levels 1.2.0.
