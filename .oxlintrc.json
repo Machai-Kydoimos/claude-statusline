@@ -8,8 +8,13 @@
     "denyWarnings": true,
     "reportUnusedDisableDirectives": "error"
   },
-  // On top of Oxlint's defaults, which find code that is wrong. The rest of its rules are
-  // mostly taste, and some contradict others.
+  // On top of Oxlint's defaults, which find code that is wrong: code that is probably wrong,
+  // and code that is needlessly slow.
+  "categories": {
+    "suspicious": "error",
+    "perf": "error"
+  },
+  // And these. The rest of its rules are mostly taste, and some contradict others.
   "rules": {
     "eqeqeq": "error",
     "typescript/no-deprecated": "error",

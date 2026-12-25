@@ -53,9 +53,14 @@ The live payloads had their IDs and paths replaced before they were committed. D
 with any payload you add: a capture holds your session ID, your paths and your project's
 name.
 
-A new level, layout or segment goes into `schemas/config.schema.json` as well, with a line on
-what it shows, which editors display. `tests/test_schema.py` checks that the schema has the
-script's names, and flags the mistakes that the script does.
+A new level, layout or segment goes into the files in `schemas/` as well, with a line on what
+it shows, which editors display. `tests/test_schema.py` checks that the schemas have the
+script's names, and flag the mistakes that the script does.
+
+`layouts/` holds the script's own layouts as files to copy, each printed by
+`bash statusline.sh --layout <name>`. After changing one in `LAYOUT_SPEC`, print its file
+again; `tests/test_layouts.py` checks that they agree. A new segment shows in `lines`,
+`compact` and `columns` by itself; the other layouts show it only where they list it.
 
 ### Linters
 
@@ -100,8 +105,8 @@ bun run lint
 ```
 
 Without the types, Oxlint reports that it can't find the module `claude-code`.
-`.oxlintrc.json` turns on its default rules and a few more; the rest are mostly taste, and
-some contradict others.
+`.oxlintrc.json` turns on its default rules, the `suspicious` and `perf` ones, and a few more;
+the rest are mostly taste, and some contradict others.
 
 ### CI and Dependabot
 

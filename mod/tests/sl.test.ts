@@ -43,7 +43,15 @@ function json(cfg: Cfg, extra: Record<string, unknown> = {}): string {
       const own = cfg.show[s.name]
       const at = s.tier === 0 ? 'lean' : s.tier === 1 ? 'standard' : 'full'
 
-      return { ...s, at, shown: own ?? s.tier <= top, by: own === undefined ? null : s.name, note: null }
+      return {
+        name: s.name,
+        line: s.line,
+        tier: s.tier,
+        at,
+        shown: own ?? s.tier <= top,
+        by: own === undefined ? null : s.name,
+        note: null,
+      }
     }),
     problems: [],
     ...extra,
@@ -52,8 +60,11 @@ function json(cfg: Cfg, extra: Record<string, unknown> = {}): string {
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
 type Question = { question: string; options: { label: string; description: string }[] }
+function isQuestion(value: unknown): value is Question {
+  return typeof value === 'object' && value !== null && 'question' in value && 'options' in value
+}
 type Options = {
-  pick?: string // what the question dialog answers
+  pick?: string | string[] // what the question dialog answers, each time it is asked
   extra?: Record<string, unknown> // fields over --json's
   command?: string // the statusLine setting's command
   isMissing?: boolean // no script there
@@ -63,10 +74,11 @@ type Options = {
 
 // The engine and a statusline.sh at SCRIPT holding `start`; returns what ran and was asked
 function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exitCode, onAsk }: Options = {}) {
-  const cfg: Cfg = JSON.parse(JSON.stringify(start)) as Cfg
+  const cfg: Cfg = { ...start, show: { ...start.show } }
   const runs: string[][] = []
   const envs: Record<string, string>[] = [] // what each run was given beside the session's own
   const asked: Question[] = []
+  const picks = pick === undefined ? [] : [pick].flat()
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'sl' } }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
@@ -104,13 +116,14 @@ function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exit
   on('tool.call', async (_, e) => {
     if (e.tool !== 'AskUserQuestion') return { deny: 'only questions here' }
     // The types CI checks with, from GitHub, leave out what each tool takes
-    const questions = e.questions as Question[]
+    const questions = Array.isArray(e.questions) ? e.questions.filter(isQuestion) : []
     const [question] = questions
     if (question) asked.push(question)
     if (onAsk) await onAsk(questions)
-    if (pick === undefined || !question) return { deny: 'dismissed' }
+    const answer = picks.length > 1 ? picks.shift() : picks[0]
+    if (answer === undefined || !question) return { deny: 'dismissed' }
 
-    return { result: { questions: e.questions, answers: { [question.question]: pick } } }
+    return { result: { questions: e.questions, answers: { [question.question]: answer } } }
   })
 
   return { runs, envs, asked, cfg }
@@ -121,6 +134,7 @@ const VIEW = { isFullscreen: false, columns: 100 }
 const typed = (args = '') => ({ command: 'sl', args, origin: { kind: 'composer' as const }, presentation: VIEW })
 const done = (ran: Ran) => ({ ...ran, isStdoutTruncated: false, isStderrTruncated: false })
 const sets = (runs: string[][]) => runs.filter(r => r[2] === '--set').map(r => r.slice(3))
+const dialog = (questions: unknown[]) => ({ tool: 'AskUserQuestion', questions })
 
 test('bare /sl offers every level and sets the pick', async ($, on) => {
   const { runs, asked } = engine(on, { show: {} }, { pick: 'lean' })
@@ -143,13 +157,12 @@ test('the dialog is drawn with each level described, its own questions alone', a
 
     return next(e)
   })
-  const props = (questions: unknown[]) => ({ tool: 'AskUserQuestion', questions })
   const draw = async (questions: unknown[]) => {
     const ui = await $.ui.mount({
       plugin: 'statusline-levels',
       surface: 'terminal',
       component: 'AskUserQuestion',
-      props: props(questions),
+      props: dialog(questions),
     })
     await ui.unmount()
   }
@@ -160,13 +173,16 @@ test('the dialog is drawn with each level described, its own questions alone', a
                    options: [{ label: 'lean', description: 'theirs' }, { label: 'b', description: '' }] }]
   await draw(other)
 
-  const [ours, theirs] = drawn as { options: { label: string; description: string }[] }[][]
-  expect(ours?.[0]?.options.map(o => o.description)).toEqual([
-    'One line: the model, the context, the rate limits and any warning.',
-    'The essentials of all four lines, packed into one or two.',
-    'All four lines without the extras, about 100 columns wide.',
-    'Everything, on all four lines. (now)',
-  ])
+  const [ours, theirs] = drawn
+  expect(ours).toHaveLength(1)
+  expect(ours?.[0]).toMatchObject({
+    options: [
+      { description: 'One line: the model, the context, the rate limits and any warning.' },
+      { description: 'The essentials of all four lines, packed into one or two.' },
+      { description: 'All four lines without the extras, about 100 columns wide.' },
+      { description: 'Everything, on all four lines. (now)' },
+    ],
+  })
   expect(theirs).toEqual(other)
 })
 
@@ -257,6 +273,104 @@ test('a script from before columns is named as such', async ($, on) => {
   await $.command.run(typed('layout'))
   expect(asked[0]?.options.map(o => o.label)).toEqual(['lines', 'compact', 'default'])
   expect(sets(runs)).toEqual([])
+})
+
+// What a script from 1.2.0 on says, with a file of one's own beside its layouts
+const NEWER = {
+  layouts: ['lines', 'compact', 'columns', 'split', 'single', 'panel', 'budget', 'mine'],
+  layouts_about: { lines: 'Four lines.', split: 'Two rows.', mine: 'Just what I need.' },
+}
+
+test('the layout picker comes in pages, with files of one\'s own first', async ($, on) => {
+  const { runs, asked } = engine(
+    on,
+    { layout: 'split', show: {} },
+    { pick: ['more…', 'more…', 'default'], extra: NEWER },
+  )
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('layout'))
+
+  expect(asked.map(({ options }) => options.map(o => o.label))).toEqual([
+    ['mine', 'lines', 'compact', 'more…'],
+    ['columns', 'split', 'single', 'more…'],
+    ['panel', 'budget', 'default'],
+  ])
+  expect(asked.every(({ question }) => question === asked[0]?.question)).toBe(true)
+  expect(sets(runs)).toEqual([['layout=']])
+})
+
+test('each layout is described as the script does, and the one it has marked', async ($, on) => {
+  const drawn: unknown[] = []
+  on('ui.render', (_, e, next) => {
+    if (e.component === 'AskUserQuestion') drawn.push(...e.props.questions)
+
+    return next(e)
+  })
+  const draw = async (questions: unknown[]) => {
+    const ui = await $.ui.mount({
+      plugin: 'statusline-levels',
+      surface: 'terminal',
+      component: 'AskUserQuestion',
+      props: dialog(questions),
+    })
+    await ui.unmount()
+  }
+  engine(on, { layout: 'lines', show: {} }, { pick: 'mine', extra: NEWER, onAsk: draw })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('layout'))
+
+  expect(drawn[0]).toMatchObject({
+    question: 'How should the status line stand? Now: lines.',
+    options: [
+      { label: 'mine', description: 'Just what I need.' },
+      { label: 'lines', description: 'Four lines. (now)' },
+      { label: 'compact', description: 'The lines packed into as few as fit, ┃ between them.' },
+      { label: 'more…', description: 'columns, split, single, panel, budget, default.' },
+    ],
+  })
+})
+
+test('a file of one\'s own goes by its name, as the script\'s layouts do', async ($, on) => {
+  const { runs } = engine(on, { show: {} }, { extra: NEWER })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('mine'))
+  await $.command.run(typed('lean split'))
+
+  expect(sets(runs)).toEqual([['layout=mine'], ['level=lean', 'layout=split']])
+})
+
+test('says when the layout has no place for a name it now shows', async ($, on) => {
+  const segments = [
+    { name: 'dir', line: 'where', tier: 0, at: 'lean', shown: true, placed: true, by: null, note: null },
+    { name: 'repo', line: 'where', tier: 2, at: 'full', shown: false, placed: false, by: null, note: null },
+    { name: 'cost', line: 'usage', tier: 1, at: 'standard', shown: false, placed: true, by: 'cost', note: null },
+    { name: '5h', line: 'account', tier: 0, at: 'lean', shown: false, placed: false, by: null, note: null },
+    { name: '5h.spend', line: 'account', tier: 1, at: 'standard', shown: false, placed: false, by: null, note: null },
+  ]
+  engine(on, { layout: 'split', show: {} }, { extra: { ...NEWER, segments } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('show repo dir'))).text).toBe(
+    'full, showing repo and dir.\nThe split layout has no place for repo.',
+  )
+  const listed = (await $.command.run(typed('list'))).text ?? ''
+  expect(listed.split('\n').slice(1, -2)).toEqual([
+    'where    dir',
+    'session  (none)',
+    'usage    (none)',
+    '         hidden: cost*',
+    'account  (none)',
+    'not in split: repo 5h',
+  ])
+})
+
+test('a script from before split is named as such', async ($, on) => {
+  engine(on, { show: {} })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('split'))).text).toBe(
+    'the installed statusline.sh has no split layout: install a newer one with tools/install.sh',
+  )
 })
 
 test('a layout set in the file is reported when it changes', async ($, on) => {
@@ -384,6 +498,16 @@ test('says how to fix a missing or too old script', async ($, on) => {
   expect((await $.command.run(typed('lean'))).text).toBe(
     `no script at ${SCRIPT}. Install it (tools/install.sh), or name it in STATUSLINE_SCRIPT.`,
   )
+})
+
+test("another program's answer is not taken for the script's", async ($, on) => {
+  const { runs } = engine(on, { show: {} }, { extra: { segments: 'none' } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('lean'))).text).toBe(
+    `${SCRIPT} --json printed something other than its config`,
+  )
+  expect(sets(runs)).toEqual([])
 })
 
 test('an old script without --json is named as such', async ($, on) => {

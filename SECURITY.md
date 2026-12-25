@@ -30,6 +30,8 @@ are given.
   window, and whether auto-compaction and idle compaction are on. jq opens the files itself
   and gives back those three alone, so nothing else in them, such as a key under `env`,
   reaches a shell variable, a command line or the screen.
+- **A layout file from someone else** can place segments and name a separator, whose control
+  characters are stripped. It can't run a command, name a Loki or add a link.
 - **What reaches the shell and the terminal.** Every value from Claude Code's payload and
   from the config file reaches the shell only as an `@sh`-quoted string, and has its
   control characters stripped first, since it ends up printed to the terminal: a session

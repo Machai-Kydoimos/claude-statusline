@@ -397,7 +397,8 @@ def test_set_takes_every_layout_that_json_lists(runtime_dir: Path) -> None:
         doc = json.loads(printed(cli(runtime_dir, "--json")))
         assert (doc["layout"], doc["layout_from"], doc["problems"]) == (layout, "config", [])
     listing = printed(cli(runtime_dir, "--list"))
-    assert all(f"{layout}: " in listing for layout in layouts), listing
+    for layout in layouts:
+        assert re.search(rf"^(?:layouts)? +{layout} +\S", listing, re.MULTILINE), listing
 
 
 def test_set_keeps_a_linked_file_linked(runtime_dir: Path, tmp_path: Path) -> None:
@@ -445,7 +446,8 @@ def test_json_says_what_list_says_for_programs(runtime_dir: Path) -> None:
     release = cli(runtime_dir, "--version").stdout
     assert release == f"claude-statusline {doc['version']}\n"
     assert cli(runtime_dir, "--list").stdout.startswith(release)
-    assert {k: v for k, v in doc.items() if k not in ("segments", "groups", "version")} == {
+    apart = ("segments", "groups", "version", "layouts_about")
+    assert {k: v for k, v in doc.items() if k not in apart} == {
         "config": str(runtime_dir / "config.json"),
         "exists": True,
         "level": "lean",
@@ -455,10 +457,13 @@ def test_json_says_what_list_says_for_programs(runtime_dir: Path) -> None:
         "loki": None,
         "show": {"money": False, "version": True},
         "levels": ["minimal", "lean", "standard", "full"],
-        "layouts": ["lines", "compact", "columns"],
+        "layouts": ["lines", "compact", "columns", "split", "single", "panel", "budget"],
+        "layout_dir": str(runtime_dir / "layouts"),
         "lines": ["where", "session", "usage", "account"],
         "problems": ["config: unknown name 'verison'"],
     }
+    assert list(doc["layouts_about"]) == doc["layouts"]
+    assert all(doc["layouts_about"].values())
     assert doc["groups"] == {
         "money": ["cost", "prompt", "hour", "today", "5h.spend", "7d.spend"],
         "limits": ["5h", "7d", "spend"],
@@ -470,6 +475,7 @@ def test_json_says_what_list_says_for_programs(runtime_dir: Path) -> None:
         "tier": 1,
         "at": "standard",
         "shown": False,
+        "placed": True,
         "by": "money",
         "note": "lean too without rate limits (API billing)",
     }
@@ -481,6 +487,7 @@ def test_json_says_what_list_says_for_programs(runtime_dir: Path) -> None:
         "tier": 0,
         "at": "lean",
         "shown": True,
+        "placed": True,
         "by": None,
         "note": None,
     }

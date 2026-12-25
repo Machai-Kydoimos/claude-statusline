@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Machai-Kydoimos/claude-statusline/main/schemas/layout.schema.json",
+  "description": "One line per question: where, session, usage, account.",
+  "rows": [
+    ["dir", "repo", "git", "worktree", "pr"],
+    ["name", "id", "vim", "model", "agent", "remote", "style", "version"],
+    ["context", "cost", "cache", "diff", "duration"],
+    ["telemetry", "prompt", "hour", "5h", "today", "7d", "spend", "errors", "notice"]
+  ]
+}

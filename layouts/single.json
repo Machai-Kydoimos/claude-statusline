@@ -1,0 +1,7 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Machai-Kydoimos/claude-statusline/main/schemas/layout.schema.json",
+  "description": "One row: the model and the context on the left, the limits on the right.",
+  "rows": [
+    ["vim", "agent", "model", "context", "cache", "cost", "fill", "telemetry", "5h", "7d", "spend"]
+  ]
+}
