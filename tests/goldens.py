@@ -9,7 +9,8 @@ rewrite the file and review its diff:
     uv run python tests/goldens.py OLD.sh --loki-via env      # from a script without config
 
 golden.json was first written from main's statusline.sh at 5bab313, before levels existed,
-with only its clock made settable (STATUSLINE_NOW), so it holds the output they must keep.
+with only its clock made settable (STATUSLINE_NOW), as the output they had to keep. Every
+change to it since was an intended one.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from statusline import HOUR, STATUSLINE, FakeLoki, load, printed, run, with_session
+from statusline import HOUR, SAVED_700K, STATUSLINE, FakeLoki, load, printed, run, with_session
 
 GOLDEN = Path(__file__).resolve().parent / "golden.json"
 FIXTURES = [
@@ -60,6 +61,7 @@ def renders(script: Path = STATUSLINE, loki_via: str = "config") -> dict[str, st
                             runtime_dir=Path(tmp),
                             loki_url=url if loki_via == "env" else None,
                             config=None if loki_via == "env" else {"loki": url},
+                            settings=SAVED_700K,
                             env={
                                 "STATUSLINE_NOW": str(NOW),
                                 "STATUSLINE_SESSION_START": str(NOW - HOUR),

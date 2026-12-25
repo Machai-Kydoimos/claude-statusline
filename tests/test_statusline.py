@@ -203,43 +203,6 @@ def test_a_narrow_terminal_still_exits_0_with_output(runtime_dir: Path, loki: Fa
         assert len(lines) == len(LINES), (columns, lines)
 
 
-@pytest.mark.parametrize(
-    ("fixture", "expected"),
-    [
-        # 238,210 tokens: 34% of the 700k auto-compact window, 23.8% of the 1M window
-        ("live-2.1.351.json", "ctx ███░░░░░░░ 34% 238k / 1M (24% of 1M) +"),
-        # 229,555 tokens: 33% (32.8) and 23% (22.96)
-        ("live-2.1.353.json", "ctx ███░░░░░░░ 33% 229k / 1M (23% of 1M) +"),
-    ],
-)
-def test_context_percent_counts_against_the_auto_compact_window(
-    fixture: str, expected: str, runtime_dir: Path, loki: FakeLoki
-) -> None:
-    """Since 2.1.336 used_percentage counts against the auto-compact window, as /context does.
-
-    The bar, its color and its % follow it, and the share of the whole window follows the
-    token count.
-    """
-    line3 = shown(load(fixture), runtime_dir, columns=200, loki_url=loki.url)[2]
-    assert expected in line3
-
-
-def test_share_of_the_window_is_left_out_where_it_agrees(runtime_dir: Path, loki: FakeLoki) -> None:
-    """The docs' example: 15,500 of 200k is 7.75%, so used_percentage 8 says it all."""
-    text = "\n".join(shown(load("docs-example.json"), runtime_dir, loki_url=loki.url))
-    assert "ctx ░░░░░░░░░░ 8% 15k / 200k +" in text, text
-    assert "of 200k" not in text
-
-
-def test_share_of_the_window_drops_first(runtime_dir: Path, loki: FakeLoki) -> None:
-    """It repeats what 238k / 1M says, so it is the first segment to go."""
-    payload = load("live-2.1.351.json")
-    full = shown(payload, runtime_dir, columns=200, loki_url=loki.url)[2]
-    assert "(24% of 1M)" in full
-    narrower = shown(payload, runtime_dir, columns=width(full) + 3, loki_url=loki.url)[2]
-    assert narrower == full.replace(" (24% of 1M)", "")
-
-
 def where(payload: JsonObject, runtime_dir: Path, home: str = "/nonexistent") -> str:
     """Return line 1's first segment."""
     return shown(payload, runtime_dir, env={"HOME": home})[0].split(" │ ")[0]

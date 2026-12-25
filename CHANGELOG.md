@@ -18,6 +18,23 @@ any of these incompatibly:
 
 What the lines show, and how they look, can change in any release.
 
+## 1.2.0 — 2026-12-24
+
+The context says where Claude Code compacts. It ships the `/sl` plugin as statusline-levels
+1.1.1.
+
+- **The auto-compact window** shows beside the tokens, `148k / 400k` where it was
+  `148k / 1M`. The % has counted against that window since Claude Code 2.1.336, so now the
+  two agree.
+- **Where Claude Code compacts** follows, 33k short of that window: `compacts ~367k`, or
+  `auto-compact off`. It is a new detail, `context.compact`, at the standard level and up.
+- **A countdown to idle compaction.** Claude Code compacts a conversation of 200k tokens or
+  more once it has been left alone for about 55 minutes, just before its one-hour cache
+  expires. The cache now counts down to that, as `compacts in 8m`, and not to going cold.
+- **Token counts under 10k have a decimal:** the last request's growth is `+3.8k`, not `+3k`.
+- **It reads Claude Code's settings files** for this, and takes three values from them (see
+  [SECURITY.md](SECURITY.md)).
+
 ## 1.1.0 — 2026-12-22
 
 A third layout. It ships the `/sl` plugin as statusline-levels 1.1.1.

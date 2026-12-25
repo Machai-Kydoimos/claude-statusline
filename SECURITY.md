@@ -25,6 +25,11 @@ are given.
   branch, as Claude Code itself runs git there. A repository's own git configuration can
   make `git status` run programs (`core.fsmonitor`, a clean filter), so a repository you do
   not trust is as risky here as anywhere else git runs.
+- **Claude Code's settings files.** To say when Claude Code compacts, the status line reads
+  the user's, the project's and the organization's, for three values: the auto-compact
+  window, and whether auto-compaction and idle compaction are on. jq opens the files itself
+  and gives back those three alone, so nothing else in them, such as a key under `env`,
+  reaches a shell variable, a command line or the screen.
 - **What reaches the shell and the terminal.** Every value from Claude Code's payload and
   from the config file reaches the shell only as an `@sh`-quoted string, and has its
   control characters stripped first, since it ends up printed to the terminal: a session
