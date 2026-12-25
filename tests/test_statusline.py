@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from goldens import NOW
 from statusline import (
     DAY,
     HOUR,
@@ -296,9 +297,6 @@ def test_session_id_is_plain_without_grafana(runtime_dir: Path) -> None:
     assert "\x1b]8;;" not in line2
 
 
-# The session sum: from the session's start while it is young, then from a boundary an
-# hour back whose closed part is kept on disk, filled and moved by a background run.
-
 SUM = re.compile(r'\[(\d+)s\](?: offset (\d+)s)?\)\), "w", "(\w+)"')
 
 
@@ -310,6 +308,31 @@ def sums(loki: FakeLoki) -> dict[str, list[tuple[int, int]]]:
         for rng, off, label in SUM.findall(query):
             found.setdefault(label, []).append((int(rng), int(off or 0)))
     return found
+
+
+def test_each_figure_covers_the_time_it_says(runtime_dir: Path, loki: FakeLoki) -> None:
+    """The last hour, each limit's window so far, and today since midnight, the local one."""
+    payload = load("live-2.1.353.json", now=NOW)
+    loki.results = with_session(payload["cost"]["total_cost_usd"])
+    env = {
+        "STATUSLINE_NOW": str(NOW),
+        "STATUSLINE_SESSION_START": str(NOW - HOUR),
+        "TZ": "IST-5:30",  # 09:56:40, where it is 04:26:40 in UTC
+    }
+    shown(payload, runtime_dir, loki_url=loki.url, env=env)
+    limits = payload["rate_limits"]
+    for label, start in (
+        ("h1", NOW - HOUR),
+        ("err", NOW - HOUR),
+        ("w5h", limits["five_hour"]["resets_at"] - 5 * HOUR),
+        ("w7d", limits["seven_day"]["resets_at"] - 7 * DAY),
+        ("today", NOW - (9 * HOUR + 56 * MINUTE + 40)),
+    ):
+        assert sums(loki)[label] == [(NOW - start, 0)], label
+
+
+# The session sum: from the session's start while it is young, then from a boundary an
+# hour back whose closed part is kept on disk, filled and moved by a background run.
 
 
 def session_file(runtime_dir: Path, payload: JsonObject) -> Path:
@@ -508,6 +531,7 @@ def test_subagent_rows(runtime_dir: Path) -> None:
         "│ Fetching the statusline docs",
     ]:
         assert expected in first, (expected, first)
+    assert "running" not in first
     assert second == "agent · completed"
 
 
