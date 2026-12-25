@@ -34,6 +34,9 @@ The context says where Claude Code compacts. It ships the `/sl` plugin as status
 - **Token counts under 10k have a decimal:** the last request's growth is `+3.8k`, not `+3k`.
 - **It reads Claude Code's settings files** for this, and takes three values from them (see
   [SECURITY.md](SECURITY.md)).
+- **The config file has a schema,** [config.schema.json](schemas/config.schema.json). With its
+  address in the file's `$schema`, an editor such as VS Code completes the names, says what
+  each shows, and marks a mistake. `$schema` used to be an unknown key.
 
 ## 1.1.0 — 2026-12-22
 

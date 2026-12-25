@@ -220,6 +220,7 @@ level, except line 4's Loki figures:
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/Machai-Kydoimos/claude-statusline/main/schemas/config.schema.json",
   "level": "standard",
   "layout": "compact",
   "show": { "money": false, "version": true, "5h.allowance": true },
@@ -232,6 +233,7 @@ level, except line 4's Loki figures:
 | `level` | `lean` shows tier 0, `standard` tiers 0–1, `full` every tier (the default). `minimal` is `lean` without the where line and today. |
 | `layout` | `lines`, one per question; `compact`, the lines packed into as few as fit, with `┃` between them; or `columns`, the lines side by side (see [Columns](#columns)). Unless this says otherwise, `lean` and `minimal` are compact and the other levels lines. |
 | `show` | `true` or `false` for a name, whatever the level: a line (`where`, `session`, `usage`, `account`), a group (`money`: every dollar figure; `limits`: the 5-hour, 7-day and spend limits), a segment (`cache`), or a segment's detail (`5h.spend`). |
+| `$schema` | the address of [the file's schema](schemas/config.schema.json), as above. An editor that reads JSON schemas, such as VS Code, then completes the names, says what each shows, and marks a mistake as you type. The status line ignores it. |
 | `loki` | the Loki query endpoint that line 4 sums. Without it, those figures are left out. Through Grafana's datasource proxy, line 2's session ID also links to that Grafana. |
 
 A segment's own key decides first, then its parent's (`5h` for `5h.spend`), then its

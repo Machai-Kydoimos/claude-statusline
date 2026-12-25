@@ -12,12 +12,14 @@ testpaths = ["tests"]
 [dependency-groups]
 dev = [
     "actionlint-py>=1.7.12.25",
+    "jsonschema>=4.26.0",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "rich>=15.0.0",
     "ruff>=0.17.8",
     "rumdl>=0.4.3",
     "shellcheck-py>=0.12.0.1",
+    "types-jsonschema>=4.26.0.20261006",
     "wcwidth>=0.9.6",
     "zizmor>=1.33.1",
 ]
