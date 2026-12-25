@@ -33,7 +33,7 @@ are given.
 - **A layout file from someone else** can place segments and name a separator, whose control
   characters are stripped. It can't run a command, name a Loki or add a link.
 - **What reaches the shell and the terminal.** Every value from Claude Code's payload and
-  from the config file reaches the shell only as an `@sh`-quoted string, and has its
+  from the config and layout files reaches the shell only as an `@sh`-quoted string, and has its
   control characters stripped first, since it ends up printed to the terminal: a session
   name or an agent's label cannot add terminal escapes of its own (and git allows no
   control characters in a branch name). A repository
@@ -48,8 +48,8 @@ are given.
 - **`tools/install.sh`** writes the two scripts, and the backups of the copies they
   replace, into `~/.claude/` (or `$CLAUDE_CONFIG_DIR`). It reads `settings.json` and never
   writes it.
-- **The `/sl` mod** runs the status line script with `--json` and `--set`, through Claude
-  Code's process API, and `--set` writes only the config file. It reads the `statusLine`
+- **The `/sl` mod** runs the status line script with `--json`, `--list` and `--set`, through
+  Claude Code's process API, and `--set` writes only the config file. It reads the `statusLine`
   setting to find the script. When it is installed, Claude Code warns that a hook "may
   approve or rewrite every tool call": that is its warning for a module it cannot analyze.
   `claude plugin validate mod` reads the module and lists what it hooks: `session.start`,

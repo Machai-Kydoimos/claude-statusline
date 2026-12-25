@@ -16,7 +16,7 @@ A status line for [Claude Code](https://code.claude.com/docs/en/statusline) that
 four questions at a glance: where you are, which session this is, how the session is going,
 and how close you are to your usage limits. It shows as much as you ask for, in one of seven
 layouts or one of your own, set from Claude Code's prompt with `/sl` or in a config file. It
-fits any terminal width by dropping its least useful parts first. It is Bash and jq, with
+fits the terminal's width by dropping its least useful parts first. It is Bash and jq, with
 optional dollar figures from Claude Code's own telemetry.
 
 An unofficial project, not affiliated with Anthropic.
@@ -28,82 +28,71 @@ limit](docs/statusline.svg)
 
 *A made-up session, drawn from the script's own output by `tools/screenshots.py`.*
 
+**[Install](#install)** · [Configure](#configuration) · [Layouts](#layouts) ·
+[The /sl command](#the-sl-command) · [What it reads and sends](#what-it-reads-writes-and-sends)
+
 ## What it shows
 
-Each line answers one question:
+Four lines, each answering one question. This is all of the session pictured above, where 132
+columns leave out a few parts:
 
-1. **Where:** the working directory, which follows Claude's `cd`, with any added
-   directories, and the project when Claude is outside it · the repository as
-   host/owner/name (`github.com/owner/name`, or a GitLab project's host/group/name), linked
-   to its page · the git branch, with `*` for uncommitted changes and ↑↓ for commits ahead
-   and behind · the worktree · the pull or merge request, colored by its review state.
-2. **Session:** name · ID (the start of the one `claude --resume` takes; with Loki, a link
-   to the session's events in Grafana) · vim mode · model, effort, fast mode and thinking ·
-   agent · remote · output style · Claude Code's version.
-3. **This session:** a context bar and the share of the auto-compact window used, counted
-   as `/context` counts it · tokens / that window, [where Claude Code
-   compacts](#when-claude-code-compacts), the share of the whole window and the last
-   request's growth · cost and burn rate · the prompt cache: hit ratio, time to live, a
-   countdown as that runs out, a warning when it has gone cold, and misses by cause · lines
-   added and removed · duration, and the API's share of it.
-4. **Across sessions:** this prompt's cost and requests · the last hour · the 5-hour limit ·
-   today, by source · the 7-day limit · API errors in the last hour · an update notice. Each
-   limit shows its use, the time to its reset, its spend, the pace that would last until
-   the reset, and when it runs out at the current pace:
-   `5h:31%(4h20m) $9.60 ≤16%/h out 1h30m`. The dollar figures and errors need Loki (see
-   [Dollar figures from Loki](#dollar-figures-from-loki)); the limits come from Claude
-   Code itself, so they show without it.
+| You see | It means |
+| --- | --- |
+| **1. Where you are** | |
+| `~/code/my-app` | Claude's working directory, which follows its `cd`. After it come any directories you added, and the project when Claude is outside it. |
+| `github.com/you/my-app` | The repository, on GitHub, GitLab or elsewhere, linked to its page. |
+| `⎇ feature/login* ↑1` | The git branch. `*` stands for uncommitted changes, `↑` and `↓` for commits ahead and behind. |
+| `PR #42 pending` | The branch's pull or merge request, colored by its review state. |
+| **2. Which session this is** | |
+| `login flow` | Its name. |
+| `id:3f9c2a71` | The start of its ID, which `claude --resume` takes. With Loki, it links to the session's events in Grafana. |
+| `Opus 5.5 · effort:high · 🧠` | The model and its effort, then `⚡fast` in fast mode and `🧠` with thinking on. |
+| `v2.1.353` | Claude Code's version. |
+| **3. How it is going** | |
+| `41% 164k / 400k` | The context: 164k tokens, 41% of the 400k auto-compact window, as `/context` counts them. |
+| `· compacts ~367k` | [Where Claude Code compacts](#when-claude-code-compacts) the conversation. |
+| `(16% of 1M) +2.4k` | The share of the model's whole context, and what the last request added. |
+| `$4.12 · $3.43/h` | The session's cost, and its cost per hour. |
+| `cache 96% 1h` | The prompt cache: how much of the input comes from it, and how long it lasts unused. It counts down as that runs out, then warns `COLD`. |
+| `· 1 miss (ttl-1h 1) re-cached 31k` | The times it missed, by cause, and the tokens written again for that. |
+| `+214/-37` | Lines added and removed. |
+| `⏱ 1h12m (api 27%)` | How long the session has run, and the share of that spent waiting for the API. |
+| **4. Use across sessions** | |
+| `prompt $0.43 · 7 req (agents 0.12)` | This prompt's cost and requests, and how much of it was agents. |
+| `🔥 $2.85/h` | The cost of the last hour. |
+| `5h:31%(4h20m)` | The 5-hour limit: 31% used, and 4h20m until it resets. |
+| `$9.60 ≤16%/h out 1h30m` | What was spent in it, the pace that would last until the reset, and when it runs out at the current pace. |
+| `today $18.00 (headless 1.10 · agents 2.30 · aux 0.40)` | Today's cost, and how much of it was `claude -p` runs, agents and background requests. |
+| `7d:22%(4d15h) $61.00 ≤17%/d` | The 7-day limit, read the same way. |
 
-Claude Code 2.1.353 sends all the rest; a version that sends less gets the segments it has
-data for. A mistake in the configuration shows as a warning at the start of line 1, or above
-the columns, with the defaults in force, and a Loki that does not answer shows as a warning
-on line 4, with the limits still there: the status line is never left blank. A render takes
-about 30 ms on a desktop, or 60 ms with Loki.
+Some parts show only when there is something to say: the worktree, the vim mode, the agent,
+remote control, an output style other than the default, API errors in the last hour, a
+gateway's spend limit, and an update notice.
+
+Line 4's costs and API errors come from [a Loki](#dollar-figures-from-loki), if you have one.
+The rest needs none, the limits included. Claude Code 2.1.353 and later send all that it takes;
+what an older one doesn't send is left out.
+
+A mistake in the configuration is named in front of line 1, or above the columns, and a Loki
+that doesn't answer gets a warning on line 4: a problem never leaves the status line blank. A
+render takes about 40 ms on a desktop, or 60 ms with Loki.
 
 ### Fitting the width
 
-Claude Code cuts a status line that is wider than the terminal less four columns, and ends
-it with `…` (measured on 2.1.351 and 2.1.353). So every segment has a tier: 0 essential, 1
-useful, 2 extra, 3 redundant. When a line is too wide, it drops its highest tier first,
-rightmost first, until it fits, and never ends in a cut-off segment. A detail, such as a
-limit's spend, goes before the segment it belongs to. The compaction point shows with the
-useful ones but goes with the extras, since it hardly ever changes.
+Claude Code cuts off a status line that is wider than the terminal less four columns, and ends
+it with `…`. So every segment has a tier: 0 essential, 1 useful, 2 extra, 3 redundant. A line
+that is too wide drops its highest tier first, rightmost first, until it fits. A detail, such
+as a limit's spend, goes before the segment it belongs to, and the compaction point goes with
+the extras, since it hardly ever changes. The essentials never drop, so under about 60 columns
+a line can still be cut.
 
-![The full level at 140, 100 and 64 columns: at 100 today's breakdown and the 7-day spend go;
-at 64 the repository, the session ID, the context's details, the cache, this prompt and the
-5-hour spend go too](docs/widths.svg)
-
-### When Claude Code compacts
-
-```text
-ctx ███░░░░░░░ 37% 148k / 400k · compacts ~367k (15% of 1M) +3.8k
-```
-
-Claude Code compacts a conversation by itself, 33k tokens short of its auto-compact window.
-For a current model with a 1M context that window is 400k, unless you set another with
-`/autocompact`. The % and the bar count against it, so the bar turns red 29k tokens before a
-400k window compacts. A 200k window compacts first, on yellow.
-
-- **With auto-compaction off,** the line says `auto-compact off`, and the % counts against
-  the model's whole window.
-- **A conversation left alone** is compacted sooner, after about 55 minutes, if it holds
-  200k tokens or more and its cache lasts an hour. The cache then counts down to that:
-  `cache 97% compacts in 8m (300k)`.
-- **Models before 4.6,** and 4.6 with a 1M window, compact only once their context is full, so
-  no point shows, unless you set a window for them.
-- **A resumed conversation** counts against the whole window until its first reply, and has
-  no point until then.
-
-Claude Code sends the % but neither the window nor the point. The script finds them in Claude
-Code's settings files and variables, and shows a window only if it agrees with the %. It
-can't see a flag or a policy that a server sends. So with `--autocompact 500k` the line
-shows `/ 1M` and no point, and where such a flag or policy has turned auto-compaction off,
-it still names a point near the window's end. Before Claude Code 2.1.336 the % counted
-against the whole window, so no point shows there.
+![The full level at 140, 100 and 64 columns: at 100 the cache history, today's breakdown and
+the 7-day spend go; at 64 the repository, the session ID, the context's details, the cache,
+this prompt and the 5-hour spend go too](docs/widths.svg)
 
 ## Install
 
-The status line is a script to install and a setting that points at it. The `/sl` command
+Two steps: a script to install, and a setting that points Claude Code at it. The `/sl` command
 and the dollar figures are optional, and can come later.
 
 ### Requirements
@@ -111,7 +100,8 @@ and the dollar figures are optional, and can come later.
 - bash 5 or later, jq 1.6 or later, git and awk, plus curl for Loki.
 - Linux or macOS. CI runs the tests on the latest Ubuntu (bash 5.3, jq 1.8, GNU awk), on
   Debian 12 (bash 5.2, jq 1.6, mawk), and on macOS 26 with Homebrew's bash and the
-  system's own BSD tools; the scripts are developed on Fedora 43.
+  system's own BSD tools; the scripts are developed on Fedora 43. On Windows, WSL is Linux
+  too, but untested.
 - On macOS, `brew install bash`. The system's bash is 3.2, so a status line run by it
   shows only a hint to install a newer one. macOS 26 includes jq; an older one may need
   `brew install jq`.
@@ -131,8 +121,8 @@ page](https://github.com/Machai-Kydoimos/claude-statusline/releases) and run its
 
 `install.sh` copies `statusline.sh` and `subagent-statusline.sh` into `~/.claude/` (or
 `$CLAUDE_CONFIG_DIR`), after checking that both render their test input, and says what
-else is needed. Then point Claude Code at the script in `~/.claude/settings.json`
-(the same keys are in `settings-fragment.json`):
+else is needed. Then point Claude Code at the script in `~/.claude/settings.json`, in place of
+any `statusLine` there (the same keys are in `settings-fragment.json`):
 
 ```json
 {
@@ -148,7 +138,8 @@ else is needed. Then point Claude Code at the script in `~/.claude/settings.json
 `refreshInterval` reruns it every 10 seconds, so countdowns and spend move while Claude is
 idle; without it, Claude Code reruns it only as the conversation moves.
 `hideVimModeIndicator` hides Claude Code's own `-- INSERT --`, since line 2 shows the vim
-mode. Open sessions pick up the change by themselves.
+mode. Open sessions pick up the change by themselves. `~/.claude/statusline.sh --list` says what
+shows, and names any mistake in the configuration.
 
 On macOS, `bash` in that command is Homebrew's when Homebrew's `bin` comes before `/bin`
 on Claude Code's PATH, as `brew shellenv` arranges in a terminal. If the status line shows
@@ -341,9 +332,9 @@ Then edit it. A change shows at the next refresh:
 - **`"pack": true`** joins the rows into as few as fit, as `compact` does. `separator` stands
   between two segments in place of `│`.
 
-A mistake in the file is named at the start of the first row. An unknown name is skipped, and a
-file that can't be used gives way to the level's own layout. With `$schema` in it, an editor
-finds most mistakes as you type.
+A mistake in the file is named in front of the first row, or above the columns. An unknown name
+is skipped, and a file that can't be used gives way to the level's own layout. With `$schema`
+in it, an editor finds most mistakes as you type.
 
 To share a layout, share the file. One from someone else is safe to try: it can place segments
 and name a separator, and nothing more. The script's own are files too, in
@@ -385,6 +376,34 @@ another. Any `STATUSLINE_*` variable set in that setting's command goes with it,
 the script with the first `bash` on Claude Code's PATH, so on macOS it needs Homebrew's
 `bin` on that PATH, even where the setting names Homebrew's bash.
 
+## When Claude Code compacts
+
+```text
+ctx ███░░░░░░░ 37% 148k / 400k · compacts ~367k (15% of 1M) +3.8k
+```
+
+Claude Code compacts a conversation by itself, 33k tokens short of its auto-compact window.
+For a current model with a 1M context that window is 400k, unless you set another with
+`/autocompact`. The % and the bar count against it, so the bar turns red 29k tokens before a
+400k window compacts. A 200k window compacts first, on yellow.
+
+- **With auto-compaction off,** the line says `auto-compact off`, and the % counts against
+  the model's whole window.
+- **A conversation left alone** is compacted sooner, after about 55 minutes, if it holds
+  200k tokens or more and its cache lasts an hour. The cache then counts down to that:
+  `cache 97% compacts in 8m (300k)`.
+- **Models before 4.6,** and 4.6 with a 1M window, compact only once their context is full, so
+  no point shows, unless you set a window for them.
+- **A resumed conversation** counts against the whole window until its first reply, and has
+  no point until then.
+
+Claude Code sends the % but neither the window nor the point. The script finds them in Claude
+Code's settings files and variables, and shows a window only if it agrees with the %. It
+can't see a flag or a policy that a server sends. So with `--autocompact 500k` the line
+shows `/ 1M` and no point, and where such a flag or policy has turned auto-compaction off,
+it still names a point near the window's end. Before Claude Code 2.1.336 the % counted
+against the whole window, so no point shows there.
+
 ## Agent panel rows
 
 `subagent-statusline.sh` draws each row of Claude Code's agent panel: name · model and
@@ -410,13 +429,14 @@ command.
 
 ## What it reads, writes and sends
 
-- **Reads** the session JSON Claude Code pipes to it, its config file, `git status` in
-  Claude's working directory, and three values from Claude Code's settings files: the
-  auto-compact window, and whether auto-compaction and idle compaction are on.
-- **Writes** small state files in `$XDG_RUNTIME_DIR`, which a reboot clears. With Loki,
-  it also keeps each session's cost, summed up to an hour ago, in
-  `~/.local/state/claude-statusline/`, so that a session resumed months later costs no more
-  to sum than a new one.
+- **Reads** the session JSON Claude Code pipes to it, its config and layout files, `git
+  status` in Claude's working directory, when the session's transcript was made (not what is
+  in it), and three values from Claude Code's settings files: the auto-compact window, and
+  whether auto-compaction and idle compaction are on.
+- **Writes** small state files in `$XDG_RUNTIME_DIR`, or in `/tmp` where there is none, as on
+  macOS. A reboot clears them. With Loki, it also keeps each session's cost, summed up to an
+  hour ago, in `~/.local/state/claude-statusline/`, so that a session resumed months later
+  costs no more to sum than a new one.
 - **Sends** nothing anywhere, unless `loki` is set; then it queries that URL alone.
 - **The update notice** at the end of line 4 is read from
   `~/.cache/otel-lgtm-updates/notice`, one line `<level>|<text>|<detail>`, which an
@@ -451,6 +471,11 @@ To remove it all: take the `statusLine` and `subagentStatusLine` keys out of
 `claude plugin marketplace remove machai-kydoimos-statusline`, which uninstalls `/sl` too.
 
 ## Contributing
+
+Found a mistake, or something missing? [Open an
+issue](https://github.com/Machai-Kydoimos/claude-statusline/issues), with your version of Claude
+Code and what `~/.claude/statusline.sh --list` prints. That names your config file and your
+Loki, so take out what is private.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers trying a change, the tests and linters, the golden
 renders, the pictures, capturing a payload and making a release.

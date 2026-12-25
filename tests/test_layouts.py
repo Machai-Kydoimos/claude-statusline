@@ -88,7 +88,7 @@ def test_the_gallery_is_the_scripts_own_layouts(runtime_dir: Path) -> None:
     """layouts/ shows each as a file to start from, which `--layout` prints the same."""
     said = json.loads(cli(runtime_dir, "--json"))
     assert said["layouts"] == OWN
-    assert sorted(file.stem for file in GALLERY.iterdir()) == sorted(OWN)
+    assert sorted(file.stem for file in GALLERY.glob("*.json")) == sorted(OWN)
     for name in OWN:
         file = (GALLERY / f"{name}.json").read_text()
         assert cli(runtime_dir, "--layout", name) == file, name

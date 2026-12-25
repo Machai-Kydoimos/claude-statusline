@@ -115,7 +115,9 @@ def test_the_readmes_examples_name_their_schemas_and_follow_them() -> None:
         assert example["$schema"] == schema["$id"]
 
 
-@pytest.mark.parametrize("file", sorted((ROOT / "layouts").iterdir()), ids=lambda file: file.stem)
+@pytest.mark.parametrize(
+    "file", sorted((ROOT / "layouts").glob("*.json")), ids=lambda file: file.stem
+)
 def test_the_gallery_follows_the_layout_schema(file: Path) -> None:
     """Each names the schema, so that a copy of it is completed and checked as well."""
     layout = json.loads(file.read_text())
