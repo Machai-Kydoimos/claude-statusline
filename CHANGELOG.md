@@ -18,17 +18,11 @@ any of these incompatibly:
 
 What the lines show, and how they look, can change in any release.
 
-## 1.2.0 — 2026-12-24
+## 1.2.0 — 2026-12-25
 
 The context says where Claude Code compacts, and a layout can be a file of your own. It ships
 the `/sl` plugin as statusline-levels 1.2.0.
 
-- **Four more layouts.** `split`: two rows, the limits on the right. `single`: one row.
-  `panel`: three columns, from about 80 columns. `budget`: money first.
-- **A layout of your own** is a file in `~/.config/claude-statusline/layouts/`: rows or columns
-  of names, where `fill` pushes the rest of a row to the right edge. `--layout <name>` prints
-  any layout as one, to start from or to share, and
-  [layout.schema.json](schemas/layout.schema.json) lets an editor complete and check it.
 - **The auto-compact window** shows beside the tokens, `148k / 400k` where it was
   `148k / 1M`. The % has counted against that window since Claude Code 2.1.336, so now the
   two agree.
@@ -37,12 +31,18 @@ the `/sl` plugin as statusline-levels 1.2.0.
 - **A countdown to idle compaction.** Claude Code compacts a conversation of 200k tokens or
   more once it has been left alone for about 55 minutes, just before its one-hour cache
   expires. The cache now counts down to that, as `compacts in 8m`, and not to going cold.
+- **Four more layouts.** `split`: two rows, the limits on the right. `single`: one row.
+  `panel`: three columns, from about 80 columns. `budget`: money first.
+- **A layout of your own** is a file in `~/.config/claude-statusline/layouts/`: rows or columns
+  of names, where `fill` pushes the rest of a row to the right edge. `--layout <name>` prints
+  any layout as one, to start from or to share.
+- **`/sl` takes any layout by its name,** and `/sl layout` shows them all, your own first.
+- **Schemas** for both files, in `schemas/`. With a schema's address in the file's `$schema`,
+  an editor such as VS Code completes the names, says what each shows, and marks a mistake. In
+  the config file, `$schema` used to be an unknown key.
 - **Token counts under 10k have a decimal:** the last request's growth is `+3.8k`, not `+3k`.
-- **It reads Claude Code's settings files** for this, and takes three values from them (see
-  [SECURITY.md](SECURITY.md)).
-- **The config file has a schema,** [config.schema.json](schemas/config.schema.json). With its
-  address in the file's `$schema`, an editor such as VS Code completes the names, says what
-  each shows, and marks a mistake. `$schema` used to be an unknown key.
+- **It reads Claude Code's settings files** for the context, and takes three values from them.
+  `SECURITY.md` has the details.
 - **`--json`** says what each layout is for (`layouts_about`), where the files go
   (`layout_dir`), and whether the layout has a place for a segment (`placed`).
 

@@ -8,6 +8,7 @@ dependencies = []
 [tool.pytest.ini_options]
 strict = true           # a misspelled setting or mark fails, where pytest would only warn
 testpaths = ["tests"]
+pythonpath = ["tools"]  # where test_readme.py finds screenshots.py
 
 [dependency-groups]
 dev = [
@@ -29,7 +30,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-src = ["tests"]     # where statusline.py and goldens.py are imported from, by bare name
+src = ["tests", "tools"]    # where statusline.py and the like are imported from, by bare name
 
 [tool.ruff.lint]
 select = ["ALL"]    # all but the preview rules, which ruff may change or drop in any release
@@ -49,7 +50,7 @@ allowed-confusables = ["−", "×", "❯"]
 
 [tool.mypy]
 files = ["tests", "tools"]
-mypy_path = "tests"         # where tools/screenshots.py finds statusline.py
+mypy_path = "tests:tools"   # where screenshots.py finds statusline.py, and test_readme.py it
 python_version = "3.12"     # the oldest that requires-python allows
 strict = true
 # What strict leaves off. disallow_any_expr stays off too: the payloads, the settings and

@@ -29,7 +29,7 @@ running it, and every session runs this one every 10 s.
 ## Tests
 
 ```sh
-uv run pytest                                                       # all checks, ~40 s
+uv run pytest                                                       # all checks, about a minute
 uv run python tests/statusline.py live-2.1.353.json --columns 120   # one render, with line widths
 ```
 
@@ -59,7 +59,9 @@ script's names, and flag the mistakes that the script does.
 
 `layouts/` holds the script's own layouts as files to copy, each printed by
 `bash statusline.sh --layout <name>`. After changing one in `LAYOUT_SPEC`, print its file
-again; `tests/test_layouts.py` checks that they agree. A new segment shows in `lines`,
+again; `tests/test_layouts.py` checks that they agree. The samples in the README's "What it
+shows" are from the pictures' session, and `tests/test_readme.py` checks that it still prints
+them. A new segment shows in `lines`,
 `compact` and `columns` by itself; the other layouts show it only where they list it.
 
 ### Linters

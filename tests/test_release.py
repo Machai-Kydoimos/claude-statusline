@@ -167,6 +167,11 @@ def test_the_release_notes_of_this_changelog_change_only_line_breaks() -> None:
             assert not re.match(r"[ \t]+(?![-*+] |\d+\. )\S", line), line
 
 
+def test_the_release_notes_link_only_to_whole_addresses() -> None:
+    """A link such as SECURITY.md works in the repository, but leads nowhere on a release's page."""
+    assert not re.findall(r"\]\((?!https://)[^)]*\)", printed(release_notes()))
+
+
 def test_release_notes_refuse_a_changelog_with_no_entry(tmp_path: Path) -> None:
     """The release command runs only if the notes do, so an empty changelog stops it."""
     changelog = tmp_path / "CHANGELOG.md"
