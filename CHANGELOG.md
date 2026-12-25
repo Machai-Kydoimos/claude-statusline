@@ -18,6 +18,16 @@ any of these incompatibly:
 
 What the lines show, and how they look, can change in any release.
 
+## 1.2.1 — 2026-12-25
+
+A row uses the width it has. The `/sl` plugin stays at statusline-levels 1.2.0.
+
+- **Fixed:** a row too wide for the terminal dropped its segments one by one and never looked
+  back, so after a long one went, shorter ones stayed out that would have fit again. Now they
+  come back, the most useful first. At 166 columns, a busy session's fourth line gets back the
+  last hour's cost, the 7-day spend and the agents' share of the prompt. `compact` takes no
+  more rows than it did.
+
 ## 1.2.0 — 2026-12-25
 
 The context says where Claude Code compacts, and a layout can be a file of your own. It ships

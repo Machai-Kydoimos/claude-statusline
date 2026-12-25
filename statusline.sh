@@ -21,14 +21,14 @@
 #                  payload, so they stay when Loki is down.
 #
 # Segments carry a tier (0 essential, 1 useful, 2 extra, 3 redundant). If a line
-# does not fit the width Claude Code shows (see emit), the highest tier is dropped
-# and the line rebuilt, so overflow eats the least valuable segment rather than
-# truncating whatever happens to be last. A glued segment (seg's 6th argument)
-# joins the one before it with a space instead of a separator: a detail that drops
-# on its own, so its tier is never below its anchor's. Columns drop by tier too, to
-# fit the terminal's height as well (see emit_columns). The config's level shows the
-# tiers up to its own, and its "show" turns named segments on or off (Configuration).
-# A 7th argument is the tier to drop with, where that is not the tier to show with.
+# does not fit the width Claude Code shows, its highest tier drops first (see admit),
+# so overflow eats the least valuable segment rather than truncating whatever happens
+# to be last. A glued segment (seg's 6th argument) joins the one before it with a space
+# instead of a separator: a detail that drops on its own, so its tier is never below its
+# anchor's. Columns drop by tier too, to fit the terminal's height as well (see
+# emit_columns). The config's level shows the tiers up to its own, and its "show" turns
+# named segments on or off (Configuration). A 7th argument is the tier to drop with,
+# where that is not the tier to show with.
 #
 # Source and history: https://github.com/Machai-Kydoimos/claude-statusline, whose git
 # log goes back to the single-line version of June 2026. Its tools/install.sh copies
@@ -38,7 +38,7 @@
 
 # The release this file belongs to, as CHANGELOG.md names it. --version answers before
 # the bash check below, so a copy can say which release it is under any bash.
-VERSION=1.2.0
+VERSION=1.2.1
 if [ "${1:-}" = --version ]; then printf 'claude-statusline %s\n' "$VERSION"; exit 0; fi
 
 # bash 5 or later, which macOS does not ship (its bash is 3.2). This runs before
@@ -712,52 +712,83 @@ seg() {
   PARTS[$of]+=" $name"
 }
 
-# ── Fit one row to LIMIT, dropping segments until it fits ──────────────────────
-# Takes the row's names, a segment's details after it. Drops one at a time — highest tier
-# first, rightmost within a tier — so a long row shortens from the right instead of losing
-# a whole tier at once. A detail costs one column of joint, any other segment a separator,
-# and a fill at least a separator's width; what the row leaves over goes to its fills. The
-# row comes back as EMIT_OUT and its width as EMIT_W, empty and 0 when nothing shows.
-emit() {
-  local -a keep
-  local name k w fills fill first victim vt gap spare
-  read -r -a keep <<< "$1"
-  EMIT_OUT="" EMIT_W=0
-  while :; do
-    w=0 fills=0 fill="" first=1
-    for name in "${keep[@]}"; do
-      if [ "$name" = fill ]; then fill=1; continue; fi      # one at the end pushes nothing
-      if [ -n "$fill" ]; then fills=$(( fills + 1 )); fi
-      if [ -n "$first" ]; then first=""
-      elif [ -z "$fill" ] && [ -n "${S_GLUE[$name]}" ]; then w=$(( w + 1 ))
-      else w=$(( w + SEP_W )); fi
-      w=$(( w + S_WIDE[$name] )) fill=""
-    done
-    [ -z "$first" ] || return 0                             # nothing left, or nothing but fills
-    [ "$w" -gt "$LIMIT" ] || break
-    victim=-1 vt=0
-    for k in "${!keep[@]}"; do
-      name=${keep[k]}
-      if (( ${S_DROP[$name]:-0} > 0 && ${S_DROP[$name]:-0} >= vt )); then vt=${S_DROP[$name]} victim=$k; fi
-    done
-    [ "$victim" -ge 0 ] || break                            # only essentials left: let it overflow
-    unset "keep[$victim]"
-    keep=("${keep[@]}")
+# ── Measure a row, or a line of packed ones, as ROW_W ─────────────────────────
+# Takes its names, a segment's details after it, and skips those in GONE. A detail costs one
+# column of joint, any other segment a separator, and a fill at least a separator's width.
+# ROW_FILLS is how many of its fills push something. A + stands between packed rows, for ┃.
+declare -A GONE=()            # the segments without room in their row, by name
+measure() {
+  local name fill="" first=1
+  ROW_W=0 ROW_FILLS=0
+  for name in $1; do
+    [ -z "${GONE[$name]:-}" ] || continue
+    if [ "$name" = fill ]; then fill=1; continue; fi        # one at the end pushes nothing
+    if [ "$name" = + ]; then ROW_W=$(( ROW_W + 3 )) fill="" first=1; continue; fi
+    if [ -n "$fill" ]; then ROW_FILLS=$(( ROW_FILLS + 1 )); fi
+    if [ -n "$first" ]; then first=""
+    elif [ -z "$fill" ] && [ -n "${S_GLUE[$name]}" ]; then ROW_W=$(( ROW_W + 1 ))
+    else ROW_W=$(( ROW_W + SEP_W )); fi
+    ROW_W=$(( ROW_W + S_WIDE[$name] )) fill=""
   done
-  spare=$(( fills && w < LIMIT ? LIMIT - w : 0 )) fill="" first=1
-  EMIT_W=$(( w + spare ))
-  for name in "${keep[@]}"; do
+}
+
+# ── Let the segments in GONE back into their row, as far as LIMIT allows ──────
+# One at a time, the most useful first: the lowest tier, leftmost within a tier, and a
+# detail only beside its segment. So a row too long for them all goes without its highest
+# tier, from the right, and not without a whole tier at once. It stops at the first that
+# does not fit or, given a 2nd argument, goes on to any shorter one that does.
+admit() {
+  local name tier need
+  measure "$1"
+  for tier in 1 2 3; do
+    for name in $1; do
+      if [ -z "${GONE[$name]:-}" ] || [ "${S_DROP[$name]}" -ne "$tier" ]; then continue; fi
+      if [ -z "${S_GLUE[$name]}" ]; then need=$(( ROW_W ? SEP_W : 0 ))
+      elif [ -z "${GONE[${name%%.*}]:-}" ]; then need=1
+      else continue; fi
+      need=$(( ROW_W + need + S_WIDE[$name] ))
+      if [ "$need" -le "$LIMIT" ]; then ROW_W=$need GONE[$name]=""
+      elif [ -z "${2:-}" ]; then break 2; fi
+    done
+  done
+  measure "$1"                                              # its fills can have more to push
+}
+
+# ── Fit a row to LIMIT by itself ───────────────────────────────────────────────
+# All of it, or its essentials (tier 0, which never drop, so they can overflow) and the most
+# useful of the rest. Where even the first of those is too long, a shorter one may do.
+fit() {
+  local name
+  for name in $1; do GONE[$name]=""; done
+  measure "$1"
+  [ "$ROW_W" -gt "$LIMIT" ] || return 0
+  for name in $1; do [ "${S_DROP[$name]:-0}" -eq 0 ] || GONE[$name]=1; done
+  admit "$1"
+  [ "$ROW_W" -gt 0 ] || admit "$1" any
+}
+
+# ── Draw a line as LINE, a row or several packed into one ─────────────────────
+# One long segment can leave room for several short ones, so whatever still fits comes back
+# first. What the line leaves over after that goes to its fills.
+draw() {
+  local name fills spare gap fill="" first=1
+  admit "$1" any
+  fills=$ROW_FILLS spare=$(( ROW_FILLS && ROW_W < LIMIT ? LIMIT - ROW_W : 0 ))
+  LINE=""
+  for name in $1; do
+    [ -z "${GONE[$name]:-}" ] || continue
     if [ "$name" = fill ]; then fill=1; continue; fi
+    if [ "$name" = + ]; then LINE+=" ${HSEP} " fill="" first=1; continue; fi
     if [ -n "$fill" ]; then
       # A row that opens with blanks starts with a reset, or Claude Code trims them
       gap=$(( spare / fills )) spare=$(( spare - spare / fills )) fills=$(( fills - 1 ))
-      if [ -n "$first" ]; then EMIT_OUT=$RESET; else gap=$(( gap + SEP_W )); fi
+      if [ -n "$first" ]; then LINE+=$RESET; else gap=$(( gap + SEP_W )); fi
       printf -v gap '%*s' "$gap" ''
-      EMIT_OUT+=$gap fill=""
+      LINE+=$gap fill=""
     elif [ -n "$first" ]; then :
-    elif [ -n "${S_GLUE[$name]}" ]; then EMIT_OUT+=" "
-    else EMIT_OUT+=" ${SEP} "; fi
-    EMIT_OUT+=${S_TEXT[$name]} first=""
+    elif [ -n "${S_GLUE[$name]}" ]; then LINE+=" "
+    else LINE+=" ${SEP} "; fi
+    LINE+=${S_TEXT[$name]} first=""
   done
 }
 
@@ -1760,7 +1791,7 @@ fi
 # the config hides: on a row above the columns, or leading the first row. Columns that do not
 # fit become rows, packed at the levels whose own layout is. Each row is fitted by itself,
 # and breaks at its fill where not even its essentials fit; packing then joins consecutive
-# ones while they fit.
+# ones while they fit. Drawing comes last, so what it lets back in never costs a line.
 ROWS=()
 for list in "${LISTS[@]}"; do
   row=""
@@ -1796,18 +1827,20 @@ fi
 out_l=() out_w=()
 while [ "${#ROWS[@]}" -gt 0 ]; do
   row=${ROWS[0]} ROWS=("${ROWS[@]:1}")
-  emit "$row"
-  if [ "$EMIT_W" -gt "$LIMIT" ] && [[ $row == *" fill "* ]]; then
+  fit "$row"
+  if [ "$ROW_W" -gt "$LIMIT" ] && [[ $row == *" fill "* ]]; then
     ROWS=("${row%% fill *}" "${row#* fill }" "${ROWS[@]}"); continue
   fi
-  [ -n "$EMIT_OUT" ] || continue
+  [ "$ROW_W" -gt 0 ] || continue
+  [ "$ROW_FILLS" -eq 0 ] || ROW_W=$LIMIT                    # its fills take what it leaves over
   if [ "$KIND" = pack ] && [ "${#out_l[@]}" -gt 0 ] &&
-     [ $(( out_w[-1] + 3 + EMIT_W )) -le "$LIMIT" ]; then
-    out_l[-1]+=" ${HSEP} ${EMIT_OUT}"; out_w[-1]=$(( out_w[-1] + 3 + EMIT_W ))
+     [ $(( out_w[-1] + 3 + ROW_W )) -le "$LIMIT" ]; then
+    out_l[-1]+=" + $row" out_w[-1]=$(( out_w[-1] + 3 + ROW_W ))
   else
-    out_l+=("$EMIT_OUT"); out_w+=("$EMIT_W")
+    out_l+=("$row") out_w+=("$ROW_W")
   fi
 done
+for k in "${!out_l[@]}"; do draw "${out_l[k]}"; out_l[k]=$LINE; done
 [ "${#out_l[@]}" -gt 0 ] && printf '%s\n' "${out_l[@]}"
 # Claude Code shows nothing unless the script exits 0, so no last command's failure
 # may become the status: the test before printf, for one, fails when nothing shows.

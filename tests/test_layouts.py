@@ -81,7 +81,10 @@ def payload(loki: FakeLoki) -> JsonObject:
 CONTEXT = "ctx ███░░░░░░░ 33% 229k / 700k · compacts ~667k (23% of 1M) +7.5k"
 COST = "$13.87 · $0.41/h"
 CACHE = "cache 96% 1h"
+DIFF = "+550/-10"
+NAME = "Claude Code statusline development"
 MODEL = "Opus 5.5 · effort:max · 🧠"
+VERSION = "v2.1.353"
 
 
 def test_the_gallery_is_the_scripts_own_layouts(runtime_dir: Path) -> None:
@@ -133,7 +136,7 @@ def test_a_lines_name_stands_for_its_segments_that_no_list_has(
     write(runtime_dir, {"rows": [["context"], ["model", "usage"]]})
     first, second = drawn(payload, runtime_dir)
     assert first == CONTEXT
-    assert second.startswith(f"{MODEL} │ {COST} │ {CACHE} │ +550/-10 │ ⏱ ")
+    assert second.startswith(f"{MODEL} │ {COST} │ {CACHE} │ {DIFF} │ ⏱ ")
 
 
 def test_the_level_and_show_still_decide_what_shows(payload: JsonObject, runtime_dir: Path) -> None:
@@ -191,12 +194,83 @@ def test_a_fill_leaves_three_columns_before_anything_drops(
 def test_a_row_too_wide_for_its_essentials_breaks_at_its_fill(
     payload: JsonObject, runtime_dir: Path
 ) -> None:
-    """Each part then has a row's width, so what had dropped to make them fit comes back."""
+    """Each part then has a row's width, and holds what it can of what it had dropped."""
     write(runtime_dir, {"rows": [["context", "cost", "fill", "model"], ["cache"]]})
     bare = "ctx ███░░░░░░░ 33% 229k / 700k"
     fits = wcswidth(bare) + GAP + wcswidth(MODEL) + 4
     assert drawn(payload, runtime_dir, fits) == [f"{bare}{' ' * GAP}{MODEL}", CACHE]
-    assert drawn(payload, runtime_dir, fits - 1) == [f"{bare} │ {COST}", MODEL, CACHE]
+    assert drawn(payload, runtime_dir, fits - 1) == [f"{bare} +7.5k │ {COST}", MODEL, CACHE]
+    # Packing sees each part with its details, not as short as the whole row had made it
+    write(runtime_dir, {"pack": True, "rows": [["model", "fill", "context"], ["cost"]]})
+    context = f"{bare} · compacts ~667k +7.5k"
+    assert drawn(payload, runtime_dir, fits - 1) == [MODEL, context, COST]
+
+
+def test_what_dropped_comes_back_where_a_longer_segment_left_room(
+    payload: JsonObject, runtime_dir: Path
+) -> None:
+    """The version drops before the name, being to its right, and fits again without it."""
+    write(runtime_dir, {"rows": [["name", "model", "version"]]})
+    whole, without = f"{NAME} │ {MODEL} │ {VERSION}", f"{NAME} │ {MODEL}"
+    back = f"{MODEL} │ {VERSION}"
+    for row, columns in (
+        (whole, wcswidth(whole) + 4),
+        (without, wcswidth(whole) + 3),
+        (without, wcswidth(without) + 4),
+        (back, wcswidth(without) + 3),
+        (back, wcswidth(back) + 4),
+        (MODEL, wcswidth(back) + 3),
+    ):
+        assert drawn(payload, runtime_dir, columns) == [row], columns
+
+
+def test_the_most_useful_comes_back_first_each_to_its_own_place(
+    payload: JsonObject, runtime_dir: Path
+) -> None:
+    """The cost has a lower tier than the lines changed, which stand to its left."""
+    write(runtime_dir, {"rows": [["diff", "name", "model", "cost"]]})
+    both = f"{DIFF} │ {MODEL} │ {COST}"
+    cost, diff = f"{MODEL} │ {COST}", f"{DIFF} │ {MODEL}"
+    for row, columns in (
+        (both, wcswidth(both) + 4),
+        (cost, wcswidth(both) + 3),
+        (cost, wcswidth(cost) + 4),
+        (diff, wcswidth(cost) + 3),
+    ):
+        assert drawn(payload, runtime_dir, columns) == [row], columns
+
+
+def test_a_detail_comes_back_only_beside_its_segment(
+    payload: JsonObject, runtime_dir: Path, loki: FakeLoki
+) -> None:
+    """The agents' share of a prompt would fit where the prompt does not, but says nothing alone."""
+    write(runtime_dir, {"rows": [["model", "prompt"]]})
+    prompt = f"{MODEL} │ prompt $1.30 · 12 req"
+    whole = f"{prompt} (agents 0.40)"
+    for row, columns in (
+        (whole, wcswidth(whole) + 4),
+        (prompt, wcswidth(whole) + 3),
+        (prompt, wcswidth(prompt) + 4),
+        (MODEL, wcswidth(prompt) + 3),
+    ):
+        assert drawn(payload, runtime_dir, columns, loki_url=loki.url) == [row], columns
+
+
+def test_a_row_without_essentials_shows_what_fits_of_it(
+    payload: JsonObject, runtime_dir: Path
+) -> None:
+    """The lines changed have room, even where the name, worth more, is too long by itself."""
+    write(runtime_dir, {"rows": [["name", "diff"], ["model"]]})
+    assert drawn(payload, runtime_dir, wcswidth(NAME) + 4) == [NAME, MODEL]
+    assert drawn(payload, runtime_dir, wcswidth(NAME) + 3) == [DIFF, MODEL]
+
+
+def test_a_fill_takes_what_is_left_over_after_that(payload: JsonObject, runtime_dir: Path) -> None:
+    """It has nothing to push until the version comes back, and then the row reaches the edge."""
+    write(runtime_dir, {"rows": [["name", "model", "fill", "version"]]})
+    columns = wcswidth(f"{NAME} │ {MODEL}") + 3
+    edge = columns - 4 - wcswidth(MODEL)
+    assert drawn(payload, runtime_dir, columns) == [f"{MODEL}{VERSION.rjust(edge)}"]
 
 
 def test_packed_rows_join_while_they_fit(payload: JsonObject, runtime_dir: Path) -> None:
@@ -207,6 +281,16 @@ def test_packed_rows_join_while_they_fit(payload: JsonObject, runtime_dir: Path)
     write(runtime_dir, {"pack": True, "rows": [["cost"], ["cache", "fill", "model"]]})
     first, second = drawn(payload, runtime_dir)
     assert (first, second[: len(CACHE) + 3]) == (COST, f"{CACHE}   ")
+
+
+def test_what_comes_back_never_costs_a_packed_row_its_place(
+    payload: JsonObject, runtime_dir: Path
+) -> None:
+    """The rows are packed first; the version then needs room beside the cost as well."""
+    write(runtime_dir, {"pack": True, "rows": [["name", "model", "version"], ["cost"]]})
+    packed, filled = f"{MODEL} ┃ {COST}", f"{MODEL} │ {VERSION} ┃ {COST}"
+    assert drawn(payload, runtime_dir, wcswidth(filled) + 4) == [filled]
+    assert drawn(payload, runtime_dir, wcswidth(filled) + 3) == [packed]
 
 
 def test_columns_stand_side_by_side_or_show_as_rows(payload: JsonObject, runtime_dir: Path) -> None:
