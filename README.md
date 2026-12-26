@@ -158,8 +158,9 @@ command](#the-sl-command)). At the prompt of a session:
 
 Or from a shell, `claude plugin install statusline-levels --marketplace
 Machai-Kydoimos/claude-statusline`. New sessions have it; `/reload-plugins` adds it to one
-already open. It needs Claude Code 2.1.353 or later, and comes from this repository's
-marketplace, `machai-kydoimos-statusline`.
+already open. It comes from this repository's marketplace, `machai-kydoimos-statusline`, and
+needs Claude Code 2.1.353 or later; it is tested with that version, and every week with the
+newest.
 
 ### Dollar figures from Loki
 

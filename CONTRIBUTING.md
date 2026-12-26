@@ -75,8 +75,8 @@ tests, here and in CI:
 | [ruff](https://docs.astral.sh/ruff/) | the Python, and its formatting |
 | [mypy](https://mypy.readthedocs.io/en/stable/) | the Python's types |
 | [rumdl](https://rumdl.dev) | the docs: their Markdown, links and anchors, and the shell and JSON in their code blocks |
-| [actionlint](https://github.com/rhysd/actionlint) | the CI workflow: its keys, its expressions and the shell in its steps |
-| [zizmor](https://docs.zizmor.sh) | the security of the CI workflow and of Dependabot's settings |
+| [actionlint](https://github.com/rhysd/actionlint) | the GitHub workflows: their keys, their expressions and the shell in their steps |
+| [zizmor](https://docs.zizmor.sh) | the security of the workflows and of Dependabot's settings |
 
 They come from the dev group, so local runs and CI use the versions `uv.lock` pins. ruff
 and rumdl can fix some findings themselves; review what they changed, as you would any other
@@ -98,17 +98,10 @@ what they find is fixed.
 A seventh, [Oxlint](https://oxc.rs/docs/guide/usage/linter.html), checks the `/sl` plugin's
 TypeScript for mistakes that `claude plugin validate` lets through, such as a forgotten
 `await`. It is not among the tests, because it needs [Bun](https://bun.com) and the types of
-Claude Code's plugin API. Claude Code writes those into `mod/.claude-plugin/types` when a
-session starts with `claude --plugin-dir mod`, so do that once, and then:
-
-```sh
-bun install
-bun run lint
-```
-
-Without the types, Oxlint reports that it can't find the module `claude-code`.
-`.oxlintrc.json` turns on its default rules, the `suspicious` and `perf` ones, and a few more;
-the rest are mostly taste, and some contradict others.
+Claude Code's plugin API. `tools/check-plugin.sh` fetches both types and Oxlint, and runs it
+after the plugin's other checks (see [The `/sl` mod](#the-sl-mod)); from then on, `bun run lint`
+runs it alone. `.oxlintrc.json` turns on its default rules, the `suspicious` and `perf` ones,
+and a few more; the rest are mostly taste, and some contradict others.
 
 ### CI and Dependabot
 
@@ -123,12 +116,19 @@ at the first operand, so `--` goes before it: `chmod -- 644 file`, not `chmod 64
 Where macOS's `/bin/bash` is 3.2, a test runs the script with it, to check that it shows
 the hint to install bash 5.
 
-A fourth job, `/sl plugin`, installs Claude Code from npm, at the version the workflow pins,
-and runs `claude plugin validate --strict` on the marketplace and the plugin, and
-`claude plugin test mod`. Then it runs Oxlint, with that version's types from Claude Code's
-repository. On a pull request it also fails when `mod/.claude-plugin` or `mod/hooks` changed
-and the plugin's version did not (see [The `/sl` mod](#the-sl-mod)). Raise the pin to test a
-newer Claude Code.
+A fourth job, `/sl plugin`, runs `tools/check-plugin.sh` with two versions of Claude Code: the
+oldest that the plugin supports, and a newer one that the workflow pins. Raise that one now
+and then, since Claude Code updates itself and most users have a recent one. On a pull request
+the job also fails when `mod/.claude-plugin` or `mod/hooks` changed and the plugin's version
+did not (see [The `/sl` mod](#the-sl-mod)).
+
+A second workflow, `newest-claude-code.yml`, runs the same script every Monday with the newest
+Claude Code, which has a new release on most weekdays. No merge waits for it. If it fails,
+GitHub mails whoever last changed its `cron` line, and running the script here shows why. It
+can't tell whether Claude Code still sends the status line what it reads: that takes a session,
+and so a login. `gh workflow run newest-claude-code.yml` starts it at any time. After 60 days
+without activity in the repository GitHub switches it off, and
+`gh workflow enable newest-claude-code.yml` switches it back on.
 
 A new push to a pull request cancels the run it replaces. On `main` every commit's run
 finishes.
@@ -151,6 +151,16 @@ manifest and type-checks the module, `claude plugin test mod` runs its tests (`m
 against Claude Code's own test kit, and `claude --plugin-dir mod` starts a session with this
 folder's copy loaded, reloaded on every save.
 
+`tools/check-plugin.sh` does what CI does: both checks, strictly, and Oxlint. It takes Claude
+Code from npm into a scratch folder, so any version can be tried without touching the installed
+one:
+
+```sh
+tools/check-plugin.sh           # the newest release
+tools/check-plugin.sh oldest    # the oldest that the plugin supports
+tools/check-plugin.sh 2.1.358   # any version on npm
+```
+
 A change reaches installed copies only with a new `version` in
 `mod/.claude-plugin/plugin.json`: Claude Code keeps an installed plugin until its version
 changes, however many commits land. So a pull request that changes `mod/.claude-plugin` or
@@ -159,7 +169,7 @@ its CHANGELOG entry (`statusline-levels X.Y.Z`), which the tests check. The plug
 and `tsconfig.json` reach no user, so a change to them alone needs no new version.
 `engines` in the manifest names the oldest Claude Code the plugin supports. It goes up
 only when the plugin comes to need something newer, which makes it a plugin change like
-any other; CI's pin can move ahead of it.
+any other.
 
 ### The plugin's icon
 

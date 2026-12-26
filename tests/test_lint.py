@@ -2,8 +2,8 @@
 """The linters over the whole repository, with the rules that pyproject.toml sets.
 
 As tests they run wherever the tests do, CI included, at the versions uv.lock pins. The
-plugin's TypeScript is Oxlint's, which needs Bun and the plugin API's types: `bun run lint`
-runs it, and so does CI's /sl plugin job.
+plugin's TypeScript is Oxlint's, which needs Bun and the plugin API's types:
+tools/check-plugin.sh fetches them and runs it, here and in CI.
 """
 
 from __future__ import annotations
