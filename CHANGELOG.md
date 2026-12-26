@@ -18,7 +18,7 @@ any of these incompatibly:
 
 What the lines show, and how they look, can change in any release.
 
-## 1.3.0 — 2026-12-25
+## 1.3.0 — 2026-12-27
 
 The `/sl` plugin draws the agent panel's rows, in place of a script and of a setting that Claude
 Code has deprecated. It ships the plugin as statusline-levels 1.3.0.
