@@ -41,9 +41,9 @@ jobs:
 
   oldest:
     # The oldest tools the README names: Debian 12's bash 5.2, jq 1.6 and mawk. jq 1.6
-    # takes no jq keyword as a variable name, as jq 1.7 does ($label broke the agent rows
-    # there), and mawk lacks gawk's extensions, so either slips past the job above. The
-    # image is a tag: Debian 12 keeps these versions through its point releases.
+    # takes no jq keyword as a variable name ($label), as jq 1.7 does, and mawk lacks gawk's
+    # extensions, so either slips past the job above. The image is a tag: Debian 12 keeps
+    # these versions through its point releases.
     name: Debian 12 (bash 5.2, jq 1.6, mawk)
     runs-on: ubuntu-latest
     container: debian:12 # zizmor: ignore[unpinned-images] it tests what Debian 12 has today

@@ -1,6 +1,6 @@
 {
   "name": "machai-kydoimos-statusline",
-  "description": "The claude-statusline mods: /sl, which sets how much the status line shows",
+  "description": "The claude-statusline plugin: /sl, which sets how much the status line shows, and the agent panel's rows",
   "owner": {
     "name": "Machai-Kydoimos"
   },
@@ -8,7 +8,7 @@
     {
       "name": "statusline-levels",
       "source": "./mod",
-      "description": "/sl: choose how much the claude-statusline status line shows, with an arrow-key picker or arguments"
+      "description": "/sl, which sets how much the claude-statusline status line shows, and rows for the agent panel that say more"
     }
   ]
 }

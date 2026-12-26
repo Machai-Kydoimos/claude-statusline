@@ -38,7 +38,7 @@
 
 # The release this file belongs to, as CHANGELOG.md names it. --version answers before
 # the bash check below, so a copy can say which release it is under any bash.
-VERSION=1.2.1
+VERSION=1.3.0
 if [ "${1:-}" = --version ]; then printf 'claude-statusline %s\n' "$VERSION"; exit 0; fi
 
 # bash 5 or later, which macOS does not ship (its bash is 3.2). This runs before

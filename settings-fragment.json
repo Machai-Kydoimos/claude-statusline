@@ -4,9 +4,5 @@
     "command": "bash ~/.claude/statusline.sh",
     "refreshInterval": 10,
     "hideVimModeIndicator": true
-  },
-  "subagentStatusLine": {
-    "type": "command",
-    "command": "bash ~/.claude/subagent-statusline.sh"
   }
 }
