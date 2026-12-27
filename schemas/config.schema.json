@@ -111,7 +111,7 @@
           "type": "boolean"
         },
         "id": {
-          "description": "The start of the session's ID, which claude --resume takes; with Loki, a link to its events in Grafana",
+          "description": "The first 8 characters of the session's ID; with Loki, a link to its events in Grafana",
           "type": "boolean"
         },
         "vim": {

@@ -118,7 +118,7 @@
         "The git worktree, and the branch it was made from",
         "The open pull or merge request, colored by its review state",
         "The session's name",
-        "The start of the session's ID, which claude --resume takes; with Loki, a link to its events in Grafana",
+        "The first 8 characters of the session's ID; with Loki, a link to its events in Grafana",
         "The vim mode",
         "The model, its effort, fast mode and thinking",
         "The agent that the session runs as",

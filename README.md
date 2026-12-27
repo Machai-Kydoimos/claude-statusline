@@ -46,7 +46,7 @@ columns leave out a few parts:
 | `PR #42 pending` | The branch's pull or merge request, colored by its review state. |
 | **2. Which session this is** | |
 | `login flow` | Its name. |
-| `id:3f9c2a71` | The start of its ID, which `claude --resume` takes. With Loki, it links to the session's events in Grafana. |
+| `id:3f9c2a71` | The first 8 characters of its ID, to tell sessions apart (`claude --resume` takes only the whole ID). With Loki, a link to the session's events in Grafana. |
 | `Opus 5.5 · effort:high · 🧠` | The model and its effort, then `⚡fast` in fast mode and `🧠` with thinking on. |
 | `v2.1.353` | Claude Code's version. |
 | **3. How it is going** | |

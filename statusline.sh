@@ -1178,9 +1178,10 @@ fi
 [ -n "$session_name" ] && \
   seg 2 1 name "$session_name" "${BOLD}${FG_CYAN}${session_name}${RESET}"
 
-# Session ID: the first 8 characters of the ID that claude --resume, the transcript's
-# file name and Loki's session_id label all use. With Loki behind Grafana's datasource
-# proxy it is a link to Grafana Explore, showing this session's events from its start.
+# Session ID: the first 8 characters of the ID that the transcript's file name and Loki's
+# session_id label use, enough to tell sessions apart, though claude --resume takes only the
+# whole ID. With Loki behind Grafana's datasource proxy it is a link to Grafana Explore,
+# showing this session's events from its start.
 if [[ $session_id =~ ^[0-9a-f-]{8,}$ ]]; then
   sid_ren="${DIM}id:${RESET}${FG_CYAN}${session_id:0:8}${RESET}"
   if [ -n "$grafana_url" ]; then
