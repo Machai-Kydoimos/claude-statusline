@@ -681,8 +681,10 @@ text_width() {
     elif (( (c >= 0x1100 && c <= 0x115F) || (c >= 0x2E80 && c <= 0xA4CF && c != 0x303F) ||
             (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF) ||
             (c >= 0xFE30 && c <= 0xFE6F) || (c >= 0xFF01 && c <= 0xFF60) ||
-            (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x1F300 && c <= 0x1F64F) ||
-            (c >= 0x1F680 && c <= 0x1F6FF) || (c >= 0x1F900 && c <= 0x1FAFF) ||
+            (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x1F18E && c <= 0x1F19A) ||
+            (c >= 0x1F200 && c <= 0x1F265) || (c >= 0x1F300 && c <= 0x1F64F) ||
+            (c >= 0x1F680 && c <= 0x1F6FF) || (c >= 0x1F7E0 && c <= 0x1F7F0) ||
+            (c >= 0x1F900 && c <= 0x1FAFF) ||
             (c >= 0x20000 && c <= 0x3FFFD) )) || [[ $WIDE_SYMBOLS == *"$char"* ]]; then
       TEXT_W=$(( TEXT_W + 1 )) w=2
     else w=1

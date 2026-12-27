@@ -172,6 +172,7 @@ def test_only_essentials_ever_reach_claude_codes_cut(
         unicodedata.normalize("NFD", "résumé für ČVUT"),  # each accent a character of its own
         unicodedata.normalize("NFD", "ガギの修正 로그인"),  # the voicing marks and jamo too
         "🚀 ship it ✅",
+        "🆕 build 🟢 🈁",
         "👩‍💻 dev 👍🏽 🇨🇿",  # one emoji of three characters, then two of two
         "❤️ and ⚠️",  # narrow symbols that a variation selector makes emoji
     ],
