@@ -136,7 +136,7 @@ cd claude-statusline && tools/install.sh
 ```
 
 That installs `main`, which CI tests on every change. To install a release instead, check
-out its tag first (`git checkout v1.3.0`), or download its source from the [releases
+out its tag first (`git checkout v1.4.0`), or download its source from the [releases
 page](https://github.com/Machai-Kydoimos/claude-statusline/releases) and run its
 `tools/install.sh`. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
@@ -390,10 +390,12 @@ nothing it prints reaches the model.
 /sl                       pick a level with the arrow keys
 /sl lean                  set the level: minimal, lean, standard or full
 /sl split                 set the layout, one of the script's or your own
+/sl medium                set the wording: long, medium or short
 /sl show cost version     show names, whatever the level (or: +cost +version)
 /sl hide today money      hide names (or: -today -money)
 /sl reset cost            back to the level's choice; /sl reset alone: all of them, after asking
 /sl layout                pick the layout; /sl layout default: back to the level's own
+/sl wording               pick the wording, with an example of each
 /sl list                  what each line shows and hides; /sl list all: the full table
 ```
 
@@ -500,9 +502,9 @@ claude plugin update statusline-levels@machai-kydoimos-statusline
 `install.sh` keeps the copy it replaces as `statusline.sh.bak-<date>`, and moves the new one into
 place by renaming it, so a session never reads a half-written script. The plugin updates only
 when its version goes up, and new sessions get the update. To stay on a release
-rather than follow `main`, check out its tag in your clone (`git checkout v1.3.0`) before
+rather than follow `main`, check out its tag in your clone (`git checkout v1.4.0`) before
 `tools/install.sh`, and add the marketplace at that tag:
-`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.3.0`.
+`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.4.0`.
 
 Added `/sl` before 1.0.0? Its marketplace was renamed then: see the
 [changelog](CHANGELOG.md#from-before-100) to move it over.

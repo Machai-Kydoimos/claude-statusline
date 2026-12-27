@@ -5,7 +5,7 @@ import { expect, test } from 'claude-code/testing'
 // statusline.sh answers --json, --list and --set from a config held here, and the
 // question dialog answers with a pick.
 
-type Cfg = { level?: string; layout?: string; show: Record<string, boolean> }
+type Cfg = { level?: string; layout?: string; wording?: string; show: Record<string, boolean> }
 
 const SEGMENTS = [
   { name: 'dir', line: 'where', tier: 0 },
@@ -33,10 +33,12 @@ function json(cfg: Cfg, extra: Record<string, unknown> = {}): string {
     level_from: cfg.level ? 'config' : 'default',
     layout: cfg.layout ?? (top === 0 ? 'compact' : 'lines'),
     layout_from: cfg.layout ? 'config' : 'level',
+    wording: cfg.wording ?? 'long',
     loki: null,
     show: cfg.show,
     levels: ['minimal', 'lean', 'standard', 'full'],
     layouts: ['lines', 'compact', 'columns'],
+    wordings: ['short', 'medium', 'long'],
     lines: ['where', 'session', 'usage', 'account'],
     groups: { money: ['cost', 'today', '5h.spend'], limits: ['5h'] },
     segments: SEGMENTS.map(s => {
@@ -102,7 +104,7 @@ function engine(on: On, start: Cfg, { pick, extra = {}, command, isMissing, exit
     if (mode === '--set') {
       for (const op of ops) {
         const [key = '', value = ''] = op.split('=')
-        if (key === 'level' || key === 'layout') {
+        if (key === 'level' || key === 'layout' || key === 'wording') {
           if (value) cfg[key] = value
           else delete cfg[key]
         } else if (value) cfg.show[key] = value === 'true'
@@ -373,6 +375,79 @@ test('a script from before split is named as such', async ($, on) => {
   )
 })
 
+test('the wording goes by its name, alone or after wording, and default takes it out', async ($, on) => {
+  const { runs } = engine(on, { show: {} })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run(typed('medium'))).text).toBe('full, medium wording (was long).')
+  expect((await $.command.run(typed('lean short +cost'))).text).toBe(
+    'lean (was full), short wording (was medium), showing cost.',
+  )
+  await $.command.run(typed('wording default'))
+  expect(sets(runs)).toEqual([['wording=medium'], ['level=lean', 'wording=short', 'cost=true'], ['wording=']])
+  expect((await $.command.run(typed('wording loud'))).text).toBe(
+    'the wording is short, medium, long or default, not loud',
+  )
+  expect((await $.command.run(typed('hide short'))).text).toBe('no short here (/sl help)')
+  expect((await $.command.run(typed('meduim'))).text).toBe('no meduim here: did you mean medium? (/sl help)')
+  expect(sets(runs)).toHaveLength(3)
+})
+
+test('the wording is asked for when bare, each with an example', async ($, on) => {
+  const drawn: unknown[] = []
+  on('ui.render', (_, e, next) => {
+    if (e.component === 'AskUserQuestion') drawn.push(...e.props.questions)
+
+    return next(e)
+  })
+  const draw = async (questions: unknown[]) => {
+    const ui = await $.ui.mount({
+      plugin: 'statusline-levels',
+      surface: 'terminal',
+      component: 'AskUserQuestion',
+      props: dialog(questions),
+    })
+    await ui.unmount()
+  }
+  const { runs } = engine(on, { wording: 'medium', show: {} }, { pick: 'short', onAsk: draw })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('wording'))
+
+  expect(sets(runs)).toEqual([['wording=short']])
+  expect(drawn[0]).toMatchObject({
+    question: 'How should the status line be worded? Now: medium.',
+    options: [
+      { label: 'long', description: '5-hour limit 31% · resets in 4h20m, and shorter where a row has no room for that.' },
+      { label: 'medium', description: '5h limit 31% · resets 4h20m, and shorter where a row has no room for that. (now)' },
+      { label: 'short', description: '5h:31%(4h20m), however wide the terminal.' },
+    ],
+  })
+})
+
+test("a layout of one's own that has a wording's name goes first", async ($, on) => {
+  const { runs } = engine(on, { show: {} }, { extra: { layouts: ['lines', 'compact', 'short'] } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('short'))
+  await $.command.run(typed('wording short'))
+
+  expect(sets(runs)).toEqual([['layout=short'], ['wording=short']])
+})
+
+test('a script from before the wordings is named as such, and listed without one', async ($, on) => {
+  const { runs, asked } = engine(on, { show: {} }, { extra: { wording: undefined, wordings: undefined } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const outdated = 'the installed statusline.sh has one wording: install a newer one with tools/install.sh'
+
+  const ways = ['short', 'wording', 'wording long', 'wording loud']
+  const answers = await Promise.all(ways.map(args => $.command.run(typed(args))))
+  expect(answers.map(({ text }) => text)).toEqual(ways.map(() => outdated))
+  expect(asked).toEqual([])
+  expect((await $.command.run(typed('hide cost'))).text).toBe('full, hiding cost.')
+  expect(sets(runs)).toEqual([['cost=false']])
+  const listed = (await $.command.run(typed('list'))).text ?? ''
+  expect(listed.split('\n')[0]).toBe('full (the default) · lines layout · Loki off · ~/.config/claude-statusline/config.json')
+})
+
 test('a layout set in the file is reported when it changes', async ($, on) => {
   engine(on, { show: {} })
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
@@ -382,10 +457,10 @@ test('a layout set in the file is reported when it changes', async ($, on) => {
   )
 })
 
-test('reset alone asks first, then clears every show key and the layout', async ($, on) => {
+test("reset alone asks first, then clears every show key and the layout, not the wording", async ($, on) => {
   const { runs, asked, cfg } = engine(
     on,
-    { layout: 'compact', show: { cost: true, today: false } },
+    { layout: 'compact', wording: 'short', show: { cost: true, today: false } },
     { pick: 'Clear them' },
   )
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
@@ -393,7 +468,7 @@ test('reset alone asks first, then clears every show key and the layout', async 
 
   expect(asked[0]?.question).toBe('Clear these, and let full decide? cost=true today=false layout=compact')
   expect(sets(runs)).toEqual([['cost=', 'today=', 'layout=']])
-  expect(cfg).toEqual({ show: {} })
+  expect(cfg).toEqual({ wording: 'short', show: {} })
 })
 
 test('a misspelling is named, with the nearest name, and nothing is set', async ($, on) => {
@@ -418,7 +493,7 @@ test('/sl list names what each line shows and hides, in words', async ($, on) =>
   const listed = (await $.command.run(typed('list'))).text ?? ''
 
   expect(listed.split('\n')).toEqual([
-    'standard · lines layout · Loki off · ~/.config/claude-statusline/config.json',
+    'standard · lines layout · long wording · Loki off · ~/.config/claude-statusline/config.json',
     'where    dir',
     '         hidden: repo',
     'session  model version',

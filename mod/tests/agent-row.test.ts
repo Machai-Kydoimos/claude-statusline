@@ -188,7 +188,7 @@ test('the text of others is one line, and brings no escapes', async ($, on) => {
 })
 
 test('each part has its color', async ($, on) => {
-  const { first } = await body($, on, { status: 'idle', lastRequest: { at: NOW, model: '', effort: 'max' } })
+  const { first, draw } = await body($, on, { status: 'idle', lastRequest: { at: NOW, model: '', effort: 'max' } })
   const dot = ' \u001b[2m·\u001b[0m '
 
   expect(first).toBe(
@@ -196,10 +196,14 @@ test('each part has its color', async ($, on) => {
       '\u001b[1mscout\u001b[0m',
       '\u001b[34mHaiku 5.5\u001b[0m \u001b[31mmax\u001b[0m',
       '↓33k tok (ctx ≤4% of 1M)',
-      '\u001b[37m$0.04\u001b[0m',
+      '$0.04',
       '\u001b[36m1m05s\u001b[0m',
       '\u001b[2midle\u001b[0m \u001b[2m│\u001b[0m Reading the tests',
     ].join(dot),
+  )
+  // High has none, like the cost: white could not be read on a light background
+  expect(await draw({ lastRequest: { at: NOW, model: '', effort: 'high' } })).toContain(
+    '\u001b[34mHaiku 5.5\u001b[0m high \u001b[2m·\u001b[0m',
   )
 })
 

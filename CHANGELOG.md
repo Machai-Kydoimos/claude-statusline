@@ -18,6 +18,35 @@ any of these incompatibly:
 
 What the lines show, and how they look, can change in any release.
 
+## 1.4.0 — 2026-12-27
+
+The status line says what its values are, in plain words where a row has room for them. It ships
+the `/sl` plugin as statusline-levels 1.4.0.
+
+- **Three wordings.** The version is `Claude Code 2.1.353`, `CC v2.1.353` or `v2.1.353`; the
+  5-hour limit `5-hour limit 31% · resets in 4h20m`, `5h limit 31% · resets 4h20m` or
+  `5h:31%(4h20m)`. Rows are still fitted with the shortest, and the words then grow into the room
+  that is left, so none of them costs a value its place. The icons stay in front of them.
+- **To keep the lines as they were,** set `"wording": "short"`, or type `/sl short`. `medium`
+  stops halfway, and `/sl wording` shows an example of each. `--json` has the wording too.
+- **Long names are cut before anything drops:** a path or a branch to its two ends,
+  `~/…/login`, and any other name to 25 columns. The `columns` layout then fits long names in
+  about 20 columns less, and takes the host off the repository before it drops it.
+- **Less is cut off in a narrow terminal.** Essentials that are too long for one row go on in
+  another, as long as all of them take no more than a sixth of the terminal's height, or four
+  rows. With 40 rows, the picture's session is shown whole from 34 columns up, where that took 58.
+- **The cache's misses are shorter,** `1 miss (31k)`, where the row has no room for their causes
+  and their time, and they now drop before the lines changed and the duration.
+- **Fixed on a light background:** the project's name, the dollar figures and a `high` effort were
+  white, in the agent panel's rows too, and so could not be read there. They no longer have a color
+  of their own, and take one that suits the background: in the status line, Claude Code makes them
+  a light gray on dark, and a dark gray on light.
+- **Fixed: some emoji in a name,** such as 🆕 and 🟢, counted as one column where they take two, so
+  that a full row ran over the edge.
+- **Fixed in the README:** `claude --resume` does not take the 8 characters of the session ID that
+  line 2 shows, only the whole ID.
+- **awk is no longer needed,** which makes a render about 8 ms faster.
+
 ## 1.3.0 — 2026-12-27
 
 The `/sl` plugin draws the agent panel's rows, in place of a script and of a setting that Claude
