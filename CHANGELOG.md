@@ -27,8 +27,8 @@ the `/sl` plugin as statusline-levels 1.4.0.
   5-hour limit `5-hour limit 31% · resets in 4h20m`, `5h limit 31% · resets 4h20m` or
   `5h:31%(4h20m)`. Rows are still fitted with the shortest, and the words then grow into the room
   that is left, so none of them costs a value its place. The icons stay in front of them.
-- **To keep the lines as they were,** set `"wording": "short"`, or type `/sl short`. `medium`
-  stops halfway, and `/sl wording` shows an example of each. `--json` has the wording too.
+- **To keep the short words at any width,** set `"wording": "short"`, or type `/sl short`.
+  `medium` stops halfway, and `/sl wording` shows an example of each. `--json` has the wording too.
 - **Long names are cut before anything drops:** a path or a branch to its two ends,
   `~/…/login`, and any other name to 25 columns. The `columns` layout then fits long names in
   about 20 columns less, and takes the host off the repository before it drops it.
