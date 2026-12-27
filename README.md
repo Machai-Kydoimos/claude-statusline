@@ -174,13 +174,16 @@ docker run -d --name otel-lgtm -p 127.0.0.1:3000:3000 \
   -p 127.0.0.1:4317:4317 -p 127.0.0.1:4318:4318 grafana/otel-lgtm
 ```
 
+Publish its ports on 127.0.0.1, as above: its Grafana lets anyone in as an admin, with no
+login.
+
 That is enough to try it, but the data goes when the container is removed. For a stack to keep,
 under Podman and systemd, [otel-lgtm-tools](https://github.com/Machai-Kydoimos/otel-lgtm-tools)
-has an example, updates with a backup and a way back, and a Grafana dashboard.
+has an example, updates with a backup and a way back, and a Grafana dashboard. Use its settings
+for Claude Code rather than those below: they add the metrics that the dashboard needs.
 
-Publish its ports on 127.0.0.1, as above: its Grafana lets anyone in as an admin, with no
-login. Then have Claude Code export its events there, in `~/.claude/settings.json`, which
-new sessions read at their start:
+Then have Claude Code export its events there, in `~/.claude/settings.json`, which new sessions
+read at their start:
 
 ```json
 {
