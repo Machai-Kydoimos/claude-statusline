@@ -233,7 +233,14 @@ def run(
 def render(
     payload: JsonObject, *, columns: int, runtime_dir: Path, **setup: Unpack[Setup]
 ) -> Result:
-    """Run statusline.sh on a payload."""
+    """Run statusline.sh on a payload, in the short wording unless the config names another.
+
+    Rows are fitted with the short wording, and the longer ones only take the room it leaves. So
+    it is the one to read figures and widths in; test_wording.py has the others.
+    """
+    config = setup.get("config")
+    if not isinstance(config, str):
+        setup["config"] = {"wording": "short", **(config or {})}
     return run(STATUSLINE, json.dumps(payload), columns=columns, runtime_dir=runtime_dir, **setup)
 
 
@@ -252,13 +259,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Render a payload fixture and show widths.")
     parser.add_argument("fixture", help="a file in tests/payloads, e.g. live-2.1.351.json")
     parser.add_argument("--columns", type=int, default=160)
+    parser.add_argument("--wording", choices=["short", "medium", "long"], default="long")
     parser.add_argument(
         "--loki", default=os.environ.get("STATUSLINE_LOKI_URL", "http://127.0.0.1:1/unreachable")
     )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         result = render(
-            load(args.fixture), columns=args.columns, runtime_dir=Path(tmp), loki_url=args.loki
+            load(args.fixture),
+            columns=args.columns,
+            runtime_dir=Path(tmp),
+            loki_url=args.loki,
+            config={"wording": args.wording},
         )
     limit = args.columns - 4
     for line in result.stdout.splitlines():

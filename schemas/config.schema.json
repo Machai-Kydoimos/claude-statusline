@@ -49,6 +49,20 @@
         }
       ]
     },
+    "wording": {
+      "description": "How far the words go where a row has room for them. No value is left out to make room for a longer wording.",
+      "enum": [
+        "short",
+        "medium",
+        "long"
+      ],
+      "enumDescriptions": [
+        "5h:31%(4h20m), however wide the terminal.",
+        "Up to 5h limit 31% · resets 4h20m.",
+        "Up to 5-hour limit 31% · resets in 4h20m."
+      ],
+      "default": "long"
+    },
     "show": {
       "description": "Names to show (true) or hide (false), whatever the level: a line, a group, a segment or a segment's detail. The nearest name decides: a segment's own, then its parent's, then its line's and groups'.",
       "type": "object",

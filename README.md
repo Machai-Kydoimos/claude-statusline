@@ -16,8 +16,9 @@ A status line for [Claude Code](https://code.claude.com/docs/en/statusline) that
 four questions at a glance: where you are, which session this is, how the session is going,
 and how close you are to your usage limits. It shows as much as you ask for, in one of seven
 layouts or one of your own, set from Claude Code's prompt with `/sl` or in a config file. It
-fits the terminal's width by dropping its least useful parts first. It is Bash and jq, with
-optional dollar figures from Claude Code's own telemetry.
+fits the terminal's width: in plain words where there is room, in shorter ones where there
+isn't, and then without its least useful parts. It is Bash and jq, with optional dollar figures
+from Claude Code's own telemetry.
 
 An unofficial project, not affiliated with Anthropic.
 
@@ -34,37 +35,38 @@ and the 7-day limit](docs/statusline.svg)
 
 ## What it shows
 
-Four lines, each answering one question. This is all of the session pictured above, where 132
-columns leave out a few parts:
+Four lines, each answering one question. This is all of the session pictured above, in plain
+words and in the short ones for a row that has no room for more. The 132 columns of the picture
+leave out a few parts:
 
-| You see | It means |
-| --- | --- |
-| **1. Where you are** | |
-| `~/code/my-app` | Claude's working directory, which follows its `cd`. After it come any directories you added, and the project when Claude is outside it. |
-| `github.com/you/my-app` | The repository, on GitHub, GitLab or elsewhere, linked to its page. |
-| `⎇ feature/login* ↑1` | The git branch. `*` stands for uncommitted changes, `↑` and `↓` for commits ahead and behind. |
-| `PR #42 pending` | The branch's pull or merge request, colored by its review state. |
-| **2. Which session this is** | |
-| `login flow` | Its name. |
-| `id:3f9c2a71` | The first 8 characters of its ID, to tell sessions apart (`claude --resume` takes only the whole ID). With Loki, a link to the session's events in Grafana. |
-| `Opus 5.5 · effort:high · 🧠` | The model and its effort, then `⚡fast` in fast mode and `🧠` with thinking on. |
-| `v2.1.353` | Claude Code's version. |
-| **3. How it is going** | |
-| `41% 164k / 400k` | The context: 164k tokens, 41% of the 400k auto-compact window, as `/context` counts them. |
-| `· compacts ~367k` | [Where Claude Code compacts](#when-claude-code-compacts) the conversation. |
-| `(16% of 1M) +2.4k` | The share of the model's whole context, and what the last request added. |
-| `$4.12 · $3.43/h` | The session's cost, and its cost per hour. |
-| `cache 96% 1h` | The prompt cache: how much of the input comes from it, and how long it lasts unused. It counts down as that runs out, then warns `COLD`. |
-| `· 1 miss (ttl-1h 1) re-cached 31k` | The times it missed, by cause, and the tokens written again for that. |
-| `+214/-37` | Lines added and removed. |
-| `⏱ 1h12m (api 27%)` | How long the session has run, and the share of that spent waiting for the API. |
-| **4. Use across sessions** | |
-| `prompt $0.43 · 7 req (agents 0.12)` | This prompt's cost and requests, and how much of it was agents. |
-| `🔥 $2.85/h` | The cost of the last hour. |
-| `5h:31%(4h20m)` | The 5-hour limit: 31% used, and 4h20m until it resets. |
-| `$9.60 ≤16%/h out 1h30m` | What was spent in it, the pace that would last until the reset, and when it runs out at the current pace. |
-| `today $18.00 (headless 1.10 · agents 2.30 · aux 0.40)` | Today's cost, and how much of it was `claude -p` runs, agents and background requests. |
-| `7d:22%(4d15h) $61.00 ≤17%/d` | The 7-day limit, read the same way. |
+| You see | In short | It means |
+| --- | --- | --- |
+| **1. Where you are** | | |
+| `~/code/my-app` | | Claude's working directory, which follows its `cd`. After it come any directories you added, and the project when Claude is outside it. |
+| `github.com/you/my-app` | | The repository, on GitHub, GitLab or elsewhere, linked to its page. |
+| `⎇ feature/login · uncommitted changes · ↑1 to push` | `⎇ feature/login* ↑1` | The git branch, with what isn't committed, pushed (`↑`) or pulled (`↓`) yet. |
+| `PR #42 review pending` | `PR #42 pending` | The branch's pull or merge request, colored by its review state. |
+| **2. Which session this is** | | |
+| `session: login flow` | `login flow` | Its name. |
+| `session ID 3f9c2a71` | `id:3f9c2a71` | The first 8 characters of its ID, to tell sessions apart (`claude --resume` takes only the whole ID). With Loki, a link to the session's events in Grafana. |
+| `Opus 5.5 · high effort · 🧠 thinking` | `Opus 5.5 · effort:high · 🧠` | The model, its effort, and `🧠` when it thinks. In fast mode, `⚡` too. |
+| `Claude Code 2.1.353` | `v2.1.353` | Claude Code's version. |
+| **3. How it is going** | | |
+| `context ████░░░░░░ 41% · 164k of 400k tokens` | `ctx ████░░░░░░ 41% 164k / 400k` | The context: 164k tokens, 41% of the 400k auto-compact window, as `/context` counts them. |
+| `· auto-compacts at ~367k` | `· compacts ~367k` | [Where Claude Code compacts](#when-claude-code-compacts) the conversation. |
+| `(16% of the 1M window) · last request +2.4k` | `(16% of 1M) +2.4k` | The share of the model's whole context, and what the last request added. |
+| `session cost $4.12 · avg $3.43/h` | `$4.12 · $3.43/h` | The session's cost, and its cost per hour. |
+| `prompt cache 96% hits · lasts 1h` | `cache 96% 1h` | The prompt cache: how much of the input comes from it, and how long it lasts unused. It counts down as that runs out, then warns `COLD`. |
+| `· 1 miss (ttl-1h 1) re-cached 31k, last 25m ago` | `· 1 miss (31k)` | The times it missed, by cause, and the tokens written again for that. |
+| `+214/-37 lines` | `+214/-37` | Lines added and removed. |
+| `⏱ open 1h12m (27% waiting on the API)` | `⏱ 1h12m (api 27%)` | How long the session has run, and the share of that spent waiting for the API. |
+| **4. Use across sessions** | | |
+| `this prompt $0.43 · 7 requests (agents 0.12)` | `prompt $0.43 · 7 req (agents 0.12)` | This prompt's cost and requests, and how much of it was agents. |
+| `🔥 last hour $2.85` | `🔥 $2.85/h` | The cost of the last hour. |
+| `5-hour limit 31% · resets in 4h20m` | `5h:31%(4h20m)` | The 5-hour limit: 31% used, and 4h20m until it resets. |
+| `· $9.60 spent · lasts at ≤16%/h · runs out in 1h30m` | `$9.60 ≤16%/h out 1h30m` | What was spent in it, the pace that would last until the reset, and when it runs out at the current pace. |
+| `today $18.00 (headless 1.10 · agents 2.30 · background 0.40)` | `today $18.00 (headless 1.10 · agents 2.30 · aux 0.40)` | Today's cost, and how much of it was `claude -p` runs, agents and background requests. |
+| `7-day limit 22% · resets in 4d15h · $61.00 spent · lasts at ≤17%/d` | `7d:22%(4d15h) $61.00 ≤17%/d` | The 7-day limit, read the same way. |
 
 Some parts show only when there is something to say: the worktree, the vim mode, the agent,
 remote control, an output style other than the default, API errors in the last hour, a
@@ -74,23 +76,41 @@ Line 4's costs and API errors come from [a Loki](#dollar-figures-from-loki), if 
 The rest needs none, the limits included. Claude Code 2.1.353 and later send all that it takes;
 what an older one doesn't send is left out.
 
-A mistake in the configuration is named in front of line 1, or above the columns, and a Loki
+A mistake in the configuration is named in front of line 1, or on a row above it, and a Loki
 that doesn't answer gets a warning on line 4: a problem never leaves the status line blank. A
 render takes about 40 ms on a desktop, or 60 ms with Loki.
 
 ### Fitting the width
 
 Claude Code cuts off a status line that is wider than the terminal less four columns, and ends
-it with `…`. So every segment has a tier: 0 essential, 1 useful, 2 extra, 3 redundant. A line
-that is too wide drops its highest tier first, rightmost first, until it fits. One long part
-can leave room for several short ones, so whatever still fits then comes back, lowest tier
-first. A detail, such as a limit's spend, goes before the segment it belongs to, and the
-compaction point goes with the extras, since it hardly ever changes. The essentials never
-drop, so under about 60 columns a line can still be cut.
+it with `…`. So each row is made to fit, in short words first. Where even those are too long for
+all of it:
 
-![The full level at 140, 100 and 64 columns: at 100 the cache history and today's breakdown go;
-at 64 the repository, the session ID, the compaction point, the cache, this prompt and the
-7-day spend go too](docs/widths.svg)
+- **Long names are cut.** A path or a branch keeps its two ends, as in `~/…/login`, and any
+  other name its first 25 columns.
+- **Then the least useful parts drop.** Every segment has a tier: 0 essential, 1 useful, 2 extra,
+  3 redundant. The highest tier goes first, rightmost first, and a detail, such as a limit's
+  spend, before the segment it belongs to. The compaction point goes with the extras, and the
+  cache's misses with the redundant. One long part can leave room for several short ones, so
+  whatever still fits then comes back, lowest tier first.
+- **The essentials never drop.** Under about 60 columns they can be too long for one row. They
+  then go on in another, as long as all of them take no more than a sixth of the terminal's
+  height, or four rows. Under about 35 columns, one value alone can be too long.
+
+The words then grow into the room that is left, so none of them costs a value its place, and the
+icons stay in front of them. `wording`, in [the configuration](#configuration), says how far they
+may go:
+
+| Wording | Claude Code's version | The 5-hour limit |
+| --- | --- | --- |
+| `long` (the default) | `Claude Code 2.1.353` | `5-hour limit 31% · resets in 4h20m` |
+| `medium` | `CC v2.1.353` | `5h limit 31% · resets 4h20m` |
+| `short` | `v2.1.353` | `5h:31%(4h20m)` |
+
+![The full level at 140, 100 and 64 columns. At 140 the first two lines are in plain words and
+the last two in short ones. At 100 the share of the whole context, the lines changed, the
+duration and today's breakdown go; at 64 the repository, the session ID, the compaction point,
+the cache, this prompt and the 7-day spend go too](docs/widths.svg)
 
 ## Install
 
@@ -99,11 +119,10 @@ and the dollar figures are optional, and can come later.
 
 ### Requirements
 
-- bash 5 or later, jq 1.6 or later, git and awk, plus curl for Loki.
-- Linux or macOS. CI runs the tests on the latest Ubuntu (bash 5.3, jq 1.8, GNU awk), on
-  Debian 12 (bash 5.2, jq 1.6, mawk), and on macOS 26 with Homebrew's bash and the
-  system's own BSD tools; the scripts are developed on Fedora 43. On Windows, WSL is Linux
-  too, but untested.
+- bash 5 or later, jq 1.6 or later and git, plus curl for Loki.
+- Linux or macOS. CI runs the tests on the latest Ubuntu (bash 5.3, jq 1.8), on Debian 12
+  (bash 5.2, jq 1.6), and on macOS 26 with Homebrew's bash and the system's own BSD tools; the
+  scripts are developed on Fedora 43. On Windows, WSL is Linux too, but untested.
 - On macOS, `brew install bash`. The system's bash is 3.2, so a status line run by it
   shows only a hint to install a newer one. macOS 26 includes jq; an older one may need
   `brew install jq`.
@@ -225,6 +244,7 @@ level, except line 4's Loki figures:
   "$schema": "https://raw.githubusercontent.com/Machai-Kydoimos/claude-statusline/main/schemas/config.schema.json",
   "level": "standard",
   "layout": "compact",
+  "wording": "medium",
   "show": { "money": false, "version": true, "5h.allowance": true },
   "loki": "http://127.0.0.1:3000/api/datasources/proxy/uid/loki/loki/api/v1/query"
 }
@@ -234,6 +254,7 @@ level, except line 4's Loki figures:
 | --- | --- |
 | `level` | `lean` shows tier 0, `standard` tiers 0–1, `full` every tier (the default). `minimal` is `lean` without the where line and today. |
 | `layout` | where it stands: `lines`, `compact`, `columns`, `split`, `single`, `panel` or `budget` (see [Layouts](#layouts)), or the name of [a layout of your own](#a-layout-of-your-own). Unless this says otherwise, `lean` and `minimal` are `compact` and the other levels `lines`. |
+| `wording` | how far the words go where a row has room for them: `short`, `medium` or `long`, the default (see [Fitting the width](#fitting-the-width)). |
 | `show` | `true` or `false` for a name, whatever the level: a line (`where`, `session`, `usage`, `account`), a group (`money`: every dollar figure; `limits`: the 5-hour, 7-day and spend limits), a segment (`cache`), or a segment's detail (`5h.spend`). |
 | `$schema` | the address of [the file's schema](schemas/config.schema.json), as above. An editor that reads JSON schemas, such as VS Code, then completes the names, says what each shows, and marks a mistake as you type. The status line ignores it. |
 | `loki` | the Loki query endpoint that line 4 sums. Without it, those figures are left out. Through Grafana's datasource proxy, line 2's session ID also links to that Grafana. |
@@ -257,6 +278,7 @@ From a shell:
 ```sh
 ~/.claude/statusline.sh --list                         # every name, its level, and if it shows now
 ~/.claude/statusline.sh --set level=lean cache=false   # write the file; name= removes a key
+~/.claude/statusline.sh --set wording=short            # the fewest letters, at any width
 ~/.claude/statusline.sh --layout split                 # a layout as a file, to start your own from
 ~/.claude/statusline.sh --version                      # the release installed
 STATUSLINE_LEVEL=lean claude                           # one session's level, over the file's
@@ -296,15 +318,16 @@ With `"layout": "columns"`, the lines stand side by side: a column per question,
 a row. It suits `standard` and `full` in a terminal about 120 columns wide or more:
 
 - **It shows more.** Lines leave space empty beside the short ones. At 132 columns, the full
-  level leaves out 7 of this session's segments as lines and 3 as columns.
+  level leaves out 7 of this session's segments as lines and 1 as columns.
 - **It takes a row or two more,** usually four to six where lines take four. `lean` and
   `minimal` would be mostly blank cells, so `compact` suits them better.
 
 Columns have to fit the terminal's height too: they take up to a sixth of its rows, or four
-if that is more. A segment too wide for its column first moves its details to the row below,
-as today's breakdown does above. Then the highest tier drops, as it does from lines. The
-essentials alone need 105 to 130 columns, depending on the names and on any warning; in a
-narrower terminal, the level's own layout shows instead.
+if that is more. Where they are too wide, long names are cut first. Then a segment's details
+move to the row below it, as today's breakdown does above, the repository goes without its host,
+and the highest tier drops, as it does from lines. The essentials alone need 100 to 135 columns,
+depending on the names and on any warning; in a narrower terminal, the level's own layout shows
+instead.
 
 ### A layout of your own
 
@@ -390,7 +413,7 @@ the script with the first `bash` on Claude Code's PATH, so on macOS it needs Hom
 ## When Claude Code compacts
 
 ```text
-ctx ███░░░░░░░ 37% 148k / 400k · compacts ~367k (15% of 1M) +3.8k
+context ███░░░░░░░ 37% · 148k of 400k tokens · auto-compacts at ~367k (15% of the 1M window)
 ```
 
 Claude Code compacts a conversation by itself, 33k tokens short of its auto-compact window.
@@ -402,7 +425,7 @@ For a current model with a 1M context that window is 400k, unless you set anothe
   the model's whole window.
 - **A conversation left alone** is compacted sooner, after about 55 minutes, if it holds
   200k tokens or more and its cache lasts an hour. The cache then counts down to that:
-  `cache 97% compacts in 8m (300k)`.
+  `prompt cache 97% hits · compacts in 8m (300k tokens)`.
 - **Models before 4.6,** and 4.6 with a 1M window, compact only once their context is full, so
   no point shows, unless you set a window for them.
 - **A resumed conversation** counts against the whole window until its first reply, and has
@@ -411,7 +434,7 @@ For a current model with a 1M context that window is 400k, unless you set anothe
 Claude Code sends the % but neither the window nor the point. The script finds them in Claude
 Code's settings files and variables, and shows a window only if it agrees with the %. It
 can't see a flag or a policy that a server sends. So with `--autocompact 500k` the line
-shows `/ 1M` and no point, and where such a flag or policy has turned auto-compaction off,
+shows `of 1M` and no point, and where such a flag or policy has turned auto-compaction off,
 it still names a point near the window's end. Before Claude Code 2.1.336 the % counted
 against the whole window, so no point shows there.
 

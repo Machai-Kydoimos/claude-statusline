@@ -7,6 +7,7 @@ failure, and the marker has to come off with the fix.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import platform
@@ -14,6 +15,7 @@ import re
 import time
 import unicodedata
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
@@ -37,11 +39,35 @@ from statusline import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from statusline import FakeLoki, JsonObject
 
 FIXTURES = ["live-2.1.353.json", "live-2.1.351.json", "startup-2.1.351.json", "docs-example.json"]
+
+# Numbers that are only shown, as they come: nothing is worked out from them in Bash
+SHOWN_AS_THEY_COME = {"number", "tools_added", "tools_removed", "system_char_delta"}
+# Numbers that are added up: if one is not a number, neither is the sum
+ADDED_UP = {"input_tokens", "cache_creation_input_tokens"}
+
+
+def numbers(node: JsonObject, *path: str) -> Iterator[tuple[str, ...]]:
+    """Yield where the payload has a number that may be worked with."""
+    for key, value in node.items():
+        if isinstance(value, dict):
+            yield from numbers(value, *path, key)
+        elif type(value) in (int, float) and key not in SHOWN_AS_THEY_COME:
+            yield (*path, key)
+
+
+def replaced(payload: JsonObject, path: tuple[str, ...], value: object) -> JsonObject:
+    """Return the payload with another value at a path."""
+    node = payload
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    return payload
 
 
 @pytest.mark.parametrize("fixture", FIXTURES)
@@ -54,6 +80,47 @@ def test_each_payload_renders_four_clean_lines(
     lines = shown(payload, runtime_dir, columns=200, loki_url=loki.url)
     assert len(lines) == len(LINES)
     assert not re.search(r"\b(null|NaN|inf)\b", "\n".join(lines))
+
+
+@pytest.mark.parametrize(
+    ("path", "odd"),
+    list(zip(numbers(load("docs-example.json")), itertools.cycle(["x", "1e9", []]), strict=False)),
+    ids=lambda part: ".".join(part) if isinstance(part, tuple) else repr(part),
+)
+def test_a_number_that_is_not_one_reads_as_missing(
+    path: tuple[str, ...], odd: object, runtime_dir: Path
+) -> None:
+    """No calculation fails halfway, which would print an error and leave half a value."""
+    missing = path[:-1] if path[-1] in ADDED_UP else path
+    odd_one, without = (
+        shown(
+            replaced(load("docs-example.json", now=NOW), where, value),
+            runtime_dir,
+            env={"STATUSLINE_NOW": str(NOW)},
+        )
+        for where, value in ((path, odd), (missing, None))
+    )
+    assert odd_one == without
+
+
+def test_a_whole_number_may_come_with_decimals(runtime_dir: Path) -> None:
+    """JSON has one kind of number, and Bash works with whole ones."""
+    clock = {"STATUSLINE_NOW": str(NOW)}
+    payload = load("docs-example.json", now=NOW)
+    whole = shown(payload, runtime_dir, env=clock)
+    for *parents, field in (
+        ("rate_limits", "five_hour", "resets_at"),
+        ("prompt_cache", "expires_at"),
+        ("prompt_cache", "miss_recache_tokens"),
+        ("context_window", "total_input_tokens"),
+        ("cost", "total_duration_ms"),
+        ("cost", "total_lines_added"),
+    ):
+        node = payload
+        for key in parents:
+            node = node[key]
+        node[field] += 0.5
+    assert shown(payload, runtime_dir, env=clock) == whole
 
 
 def test_documented_fields_reach_the_display(runtime_dir: Path, loki: FakeLoki) -> None:
@@ -73,9 +140,7 @@ def test_documented_fields_reach_the_display(runtime_dir: Path, loki: FakeLoki) 
         "+13k",
         "$0.012",
         "cache 91% 1h",
-        "2 misses (tools 2) re-cached 310k",
-        "(tools +2/−0)",
-        "1 rebuild",
+        "· 2 misses (310k) · 1 rebuild",
         "+156/-23",
         "⏱ 45s (api 5%)",
         "5h:24%(",
@@ -139,27 +204,22 @@ def test_rate_limits_sit_on_line_4_not_line_3(
 
 
 @pytest.mark.parametrize("fixture", ["live-2.1.353.json", "live-2.1.351.json", "docs-example.json"])
-def test_only_essentials_ever_reach_claude_codes_cut(
-    fixture: str, runtime_dir: Path, loki: FakeLoki
-) -> None:
-    """Segments drop before Claude Code cuts a line wider than COLUMNS - 4 with '…'.
+def test_no_line_reaches_claude_codes_cut(fixture: str, runtime_dir: Path, loki: FakeLoki) -> None:
+    """Claude Code cuts a line wider than COLUMNS - 4 with '…', so none may be, down to 60.
 
     That width was measured on 2.1.351 and 2.1.353, and is the one the statusline docs give.
-    So a line that wide may only be its tier-0 essentials, which overflow by design: their
-    width is the line's width at COLUMNS=1, where everything else has dropped.
     """
     payload = load(fixture)
     loki.results = with_session(payload["cost"]["total_cost_usd"])
-    floor = [width(line) for line in shown(payload, runtime_dir, columns=1, loki_url=loki.url)]
-    cut = []
-    for columns in range(90, 201):
-        lines = shown(payload, runtime_dir, columns=columns, loki_url=loki.url)
-        cut += [
-            (columns, n, width(line))
-            for n, line in enumerate(lines, 1)
-            if width(line) > max(columns - 4, floor[n - 1])
-        ]
-    assert not cut, f"(COLUMNS, line, width) cut by Claude Code: {cut}; essentials: {floor}"
+
+    def cut(columns: int) -> list[tuple[int, str]]:
+        folder = runtime_dir / str(columns)  # one each, so that they can render side by side
+        folder.mkdir()
+        lines = shown(payload, folder, columns=columns, loki_url=loki.url)
+        return [(columns, line) for line in lines if width(line) > columns - 4]
+
+    with ThreadPoolExecutor() as pool:
+        assert not [line for lines in pool.map(cut, range(60, 201)) for line in lines]
 
 
 @pytest.mark.parametrize(
@@ -192,15 +252,16 @@ def test_a_name_counts_as_the_columns_it_takes(name: str, runtime_dir: Path) -> 
 
 
 def test_a_narrow_terminal_still_exits_0_with_output(runtime_dir: Path, loki: FakeLoki) -> None:
-    """Essentials overflow rather than drop, so even a very narrow terminal gets four lines.
+    """Essentials overflow rather than drop, so even a very narrow terminal gets its four lines.
 
-    The status matters as much: Claude Code shows nothing unless the script exits 0.
+    They go on in more rows, up to a sixth of the terminal's 40. The status matters as much:
+    Claude Code shows nothing unless the script exits 0.
     """
     payload = load("live-2.1.353.json")
     loki.results = with_session(payload["cost"]["total_cost_usd"])
     for columns in (6, 12, 24, 40):
         lines = shown(payload, runtime_dir, columns=columns, loki_url=loki.url)
-        assert len(lines) == len(LINES), (columns, lines)
+        assert len(LINES) <= len(lines) <= 40 // 6, (columns, lines)
 
 
 def where(payload: JsonObject, runtime_dir: Path, home: str = "/nonexistent") -> str:

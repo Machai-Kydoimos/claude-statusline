@@ -34,6 +34,9 @@ uv run pytest                                                       # all checks
 uv run python tests/statusline.py live-2.1.353.json --columns 120   # one render, with line widths
 ```
 
+The render takes `--wording short` too. That is the wording the tests ask for unless they are
+about the others, since rows are fitted with it; `tests/test_wording.py` covers the three.
+
 The tests feed the payloads in `tests/payloads/` to `statusline.sh`. Each run gets its own
 `XDG_RUNTIME_DIR`, config file, Claude Code settings and fake Loki, and none of the variables
 that the script reads, so nothing of yours reaches a test.
@@ -54,8 +57,8 @@ The live payloads had their IDs and paths replaced before they were committed. D
 with any payload you add: a capture holds your session ID, your paths and your project's
 name.
 
-A new level, layout or segment goes into the files in `schemas/` as well, with a line on what
-it shows, which editors display. `tests/test_schema.py` checks that the schemas have the
+A new level, layout, wording or segment goes into the files in `schemas/` as well, with a line
+on what it shows, which editors display. `tests/test_schema.py` checks that the schemas have the
 script's names, and flag the mistakes that the script does.
 
 `layouts/` holds the script's own layouts as files to copy, each printed by
@@ -64,6 +67,33 @@ again; `tests/test_layouts.py` checks that they agree. The samples in the README
 shows" are from the pictures' session, and `tests/test_readme.py` checks that it still prints
 them. A new segment shows in `lines`,
 `compact` and `columns` by itself; the other layouts show it only where they list it.
+
+### Words and icons
+
+`statusline.sh` says each value in three wordings, side by side, and then keeps them as one
+segment:
+
+```sh
+cc_version=2.1.353   # from what Claude Code sends
+say s "$DIM" "v"; say m "$DIM" "CC v"; say l "$DIM" "Claude Code "; say sml "$DIM" "$cc_version"
+seg 2 1 version
+```
+
+`say` adds a text, in a color, to the wordings that its first argument names: `s` short, `m`
+medium, `l` long. A name that can be long has a cut form too, `c`. `seg` takes the line, the tier
+and the segment's name.
+
+- **Say all of `s`, `m` and `l`,** alike or not. Rows are fitted with the short one, so it
+  decides what shows; the others take the room that is left.
+- **Give no white.** A light background swallows it. A text without a color gets one from Claude
+  Code's theme, which suits the background.
+- **A new segment** also goes into `SEGMENTS`, with its line and tier, and into `WORD_ORDER`,
+  which says whose words grow first.
+
+Every icon is in one table, `ICON`, by the segment that it stands in front of, or as a mark
+inside a text (`fast`, `thinking`, `warning`). To give a segment an icon, or another one, change
+that table: the script measures it, colors it (`ICON_COLOR`, for a sign that is drawn as text)
+and keeps it at every wording and in every layout.
 
 ### Linters
 
@@ -108,9 +138,11 @@ and a few more; the rest are mostly taste, and some contradict others.
 
 CI (`.github/workflows/ci.yml`) runs `uv run pytest` on every push to `main` and every pull
 request, three times: on the runner's own bash, jq and awk; in a Debian 12 container, whose
-bash 5.2, jq 1.6 and mawk are the oldest versions the README names; and on macOS, with
-Homebrew's bash and the system's BSD `awk`, `stat`, `sort`, `paste` and `mktemp`, and no
-`flock` or `setsid`. Keep the scripts to what all three accept: jq 1.6, for one, takes no
+bash 5.2 and jq 1.6 are the oldest versions the README names, and whose awk is mawk; and on
+macOS, with Homebrew's bash and the system's BSD `awk`, `stat`, `sort`, `paste` and `mktemp`,
+and no `flock` or `setsid`. Of awk, only `tools/release-notes.sh` has any: the status line does
+without, since each call takes a few milliseconds of every render. Keep the scripts to what all
+three accept: jq 1.6, for one, takes no
 jq keyword as a variable name (`$label`), BSD `stat` has no `-c`, BSD `paste` wants `-`
 for its stdin, and BSD `chmod` has no `--reference`. BSD tools also stop reading options
 at the first operand, so `--` goes before it: `chmod -- 644 file`, not `chmod 644 -- file`.

@@ -73,6 +73,7 @@ def drawn(
 def payload(loki: FakeLoki) -> JsonObject:
     """Load the live 2.1.353 payload at the fixed clock, the fake Loki agreeing with its cost."""
     live = load("live-2.1.353.json", now=NOW)
+    live["session_name"] = NAME
     loki.results = with_session(live["cost"]["total_cost_usd"])
     return live
 
@@ -82,7 +83,7 @@ CONTEXT = "ctx ███░░░░░░░ 33% 229k / 700k · compacts ~667k 
 COST = "$13.87 · $0.41/h"
 CACHE = "cache 96% 1h"
 DIFF = "+550/-10"
-NAME = "Claude Code statusline development"
+NAME = "Claude Code statusline design"  # as long as a name can be and is never cut
 MODEL = "Opus 5.5 · effort:max · 🧠"
 VERSION = "v2.1.353"
 

@@ -17,23 +17,48 @@ if TYPE_CHECKING:
 
 
 def test_the_samples_are_what_the_script_prints(tmp_path: Path) -> None:
-    """Each line's samples come from that line, and in its order."""
+    """Each line's samples come from that line, and in its order.
+
+    The first column has the long wording and the second the short one, left empty where the
+    two are the same.
+    """
     readme = (ROOT / "README.md").read_text()
     table = readme.partition("\n## What it shows\n")[2].partition("\n### ")[0]
     parts = re.split(r"^\| \*\*\d\. .*$", table, flags=re.MULTILINE)[1:]
     demo = Demo(tmp_path)
     try:
-        shown = [row.plain for row in demo.lines("full", 600)]
+        shown = {
+            wording: [row.plain for row in demo.lines("full", 600, wording=wording)]
+            for wording in ("long", "short")
+        }
     finally:
         demo.close()
-    assert len(parts) == len(shown) == len(LINES)
-    for part, line in zip(parts, shown, strict=True):
-        samples = re.findall(r"^\| `([^`]+)` \|", part, re.MULTILINE)
-        assert samples
-        rest = line
-        for sample in samples:
-            assert sample in rest, (sample, line)
-            rest = rest.partition(sample)[2]
+    assert len(parts) == len(LINES)
+    for part, *lines in zip(parts, shown["long"], shown["short"], strict=True):
+        samples = re.findall(r"^\| `([^`]+)` \| (?:`([^`]+)` )?\|", part, re.MULTILINE)
+        assert len(samples) == part.count("\n| ")
+        rest = lines
+        for sample, short in samples:
+            assert short != sample
+            pair = list(zip((sample, short or sample), rest, strict=True))
+            assert all(text in line for text, line in pair), pair
+            rest = [line.partition(text)[2] for text, line in pair]
+
+
+def test_the_wordings_are_what_the_script_prints(tmp_path: Path) -> None:
+    """The three of "Fitting the width": two values in each."""
+    readme = (ROOT / "README.md").read_text()
+    section = readme.partition("\n### Fitting the width\n")[2].partition("\n## ")[0]
+    rows = re.findall(r"^\| `(\w+)`[^|]* \| `([^`]+)` \| `([^`]+)` \|$", section, re.MULTILINE)
+    assert [wording for wording, *_ in rows] == ["long", "medium", "short"]
+    demo = Demo(tmp_path)
+    try:
+        for wording, version, limit in rows:
+            _, session, _, account = demo.lines("full", 600, wording=wording)
+            assert session.plain.endswith(f" │ {version}")
+            assert f" │ {limit} " in account.plain
+    finally:
+        demo.close()
 
 
 def test_the_agent_row_is_the_one_the_plugins_tests_expect() -> None:
