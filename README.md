@@ -177,8 +177,15 @@ docker run -d --name otel-lgtm -p 127.0.0.1:3000:3000 \
 ```
 
 Publish its ports on 127.0.0.1, as above: its Grafana lets anyone in as an admin, with no
-login. Then have Claude Code export its events there, in `~/.claude/settings.json`, which
-new sessions read at their start:
+login.
+
+That is enough to try it, but the data goes when the container is removed. For a stack to keep,
+under Podman and systemd, [otel-lgtm-tools](https://github.com/Machai-Kydoimos/otel-lgtm-tools)
+has an example, updates with a backup and a way back, and a Grafana dashboard. Use its settings
+for Claude Code rather than those below: they add the metrics that the dashboard needs.
+
+Then have Claude Code export its events there, in `~/.claude/settings.json`, which new sessions
+read at their start:
 
 ```json
 {
@@ -450,9 +457,10 @@ there. So take it out of `~/.claude/settings.json`, and delete the script from `
   costs no more to sum than a new one.
 - **Sends** nothing anywhere, unless `loki` is set; then it queries that URL alone.
 - **The update notice** at the end of line 4 is read from
-  `~/.cache/otel-lgtm-updates/notice`, one line `<level>|<text>|<detail>`, which an
-  otel-lgtm update checker writes; none ships here. A `security` or `pending` level is
-  essential; a file older than three days shows as a stale check.
+  `~/.cache/otel-lgtm-updates/notice`, one line `<level>|<text>|<detail>`. The daily check of
+  [otel-lgtm-tools](https://github.com/Machai-Kydoimos/otel-lgtm-tools) writes it; none ships
+  here. A `security` or `pending` level is essential; a file older than three days shows as a
+  stale check.
 
 [SECURITY.md](SECURITY.md) has the details, and how to report a vulnerability.
 
