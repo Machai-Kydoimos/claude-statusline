@@ -18,6 +18,24 @@ any of these incompatibly:
 
 What the lines show, and how they look, can change in any release.
 
+## 1.4.1 — 2026-12-28
+
+`/sl` says what it did, so that you can be sure of it. It ships the `/sl` plugin as
+statusline-levels 1.4.1. The status line itself is as it was.
+
+- **Every answer confirms what you set,** with what it was before, and then gives the level, the
+  layout, the wording and the names you show or hide: `✔ wording medium (was long)`. All of it is
+  read back from the script. Setting what was so already, as in `/sl wording long`, was answered
+  with a bare `full.`, and now with `(as before)`.
+- **It says when the status line follows.** Claude Code draws it again only at its next refresh,
+  up to 10 s later with the README's setting.
+- **A command that is refused says that nothing changed,** after a ✘.
+- **Fixed: words that `/sl` passed over.** `/sl hide lean` set the level to lean, `/sl lean show`
+  and `/sl lean reset` dropped their last word, and `/sl lean layout` forgot the level. The first
+  three are refused now, and the last sets both.
+- **Fixed: `/sl level`,** which the hint at the prompt offers, was refused. It picks the level, and
+  `/sl level lean` sets it. `/sl reset` takes `level`, `layout` and `wording` too.
+
 ## 1.4.0 — 2026-12-28
 
 The status line says what its values are, in plain words where a row has room for them. It ships

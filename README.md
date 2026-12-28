@@ -136,7 +136,7 @@ cd claude-statusline && tools/install.sh
 ```
 
 That installs `main`, which CI tests on every change. To install a release instead, check
-out its tag first (`git checkout v1.4.0`), or download its source from the [releases
+out its tag first (`git checkout v1.4.1`), or download its source from the [releases
 page](https://github.com/Machai-Kydoimos/claude-statusline/releases) and run its
 `tools/install.sh`. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
@@ -404,6 +404,19 @@ Bare `/sl` opens Claude Code's own question dialog over the four levels. Its las
 `/sl standard columns`. A misspelled name gets the nearest one suggested. `/sl layout` opens
 the same dialog over the layouts, your own first, three to a page.
 
+Each command is answered with what it set and how everything now stands:
+
+```text
+> /sl medium
+✔ wording medium (was long)
+Status line within 10 s: level full · layout columns · wording medium
+```
+
+The ✔ is for what the script reports back as set, `(as before)` if it was so already. A ✘ means
+that nothing changed, and says why: a command is carried out whole or not at all. Claude Code
+draws the status line again only at its next refresh, so a change shows within the
+`refreshInterval` of its setting.
+
 `/sl` changes nothing itself: it runs the status line script's `--json` and `--set`, so
 the names, the checks and the file stay the script's. The script is the one the
 `statusLine` setting runs, else `~/.claude/statusline.sh`; `STATUSLINE_SCRIPT` names
@@ -502,9 +515,9 @@ claude plugin update statusline-levels@machai-kydoimos-statusline
 `install.sh` keeps the copy it replaces as `statusline.sh.bak-<date>`, and moves the new one into
 place by renaming it, so a session never reads a half-written script. The plugin updates only
 when its version goes up, and new sessions get the update. To stay on a release
-rather than follow `main`, check out its tag in your clone (`git checkout v1.4.0`) before
+rather than follow `main`, check out its tag in your clone (`git checkout v1.4.1`) before
 `tools/install.sh`, and add the marketplace at that tag:
-`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.4.0`.
+`claude plugin marketplace add Machai-Kydoimos/claude-statusline#v1.4.1`.
 
 Added `/sl` before 1.0.0? Its marketplace was renamed then: see the
 [changelog](CHANGELOG.md#from-before-100) to move it over.
