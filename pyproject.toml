@@ -20,7 +20,7 @@ dev = [
     "ruff>=0.17.8",
     "rumdl>=0.4.3",
     "shellcheck-py>=0.12.0.1",
-    "types-jsonschema>=4.26.0.20261006",
+    "types-jsonschema>=4.26.0.20261220",
     "wcwidth>=0.9.6",
     "zizmor>=1.33.1",
 ]
