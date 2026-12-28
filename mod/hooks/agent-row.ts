@@ -20,12 +20,14 @@ const GREEN = 32
 const YELLOW = 33
 const BLUE = 34
 const CYAN = 36
-const WHITE = 37
-const EFFORT: Record<string, number> = { max: RED, xhigh: YELLOW, high: WHITE, medium: GREEN, low: GREEN }
+const EFFORT: Record<string, number> = { max: RED, xhigh: YELLOW, medium: GREEN, low: GREEN }
 
 const SAMPLE_SECONDS = 5 // from one of tokenSamples' readings to the next
 
-const ansi = (code: number, text: string) => `\u001b[${code}m${text}\u001b[0m`
+// Without a code, text takes the color around it. There is no white, which a light background
+// swallows.
+const ansi = (code: number | undefined, text: string) =>
+  code === undefined ? text : `\u001b[${code}m${text}\u001b[0m`
 const width = (text: string) => text.replace(/\p{Cc}\[\d+m/gu, '').length
 const twoDigits = (n: number) => `${n}`.padStart(2, '0')
 
@@ -51,7 +53,7 @@ function figures(agent: Agent, now: number, shown: Shown): string {
     model(agent, shown),
     tokens(agent, shown),
     rate >= 1 ? ansi(YELLOW, `+${short(rate)}/s`) : '',
-    usd >= 0.005 ? ansi(WHITE, `$${usd.toFixed(2)}`) : '',
+    usd >= 0.005 ? `$${usd.toFixed(2)}` : '',
     ansi(CYAN, duration(now - agent.startTime)),
     isRunning ? '' : ansi(DIM, agent.status),
   ]
@@ -68,7 +70,7 @@ function model({ model: id = '', effort, lastRequest }: Agent, shown: Shown): st
   const sent = lastRequest ? lastRequest.effort : effort
   if (sent === undefined || !shown.has('effort')) return ansi(BLUE, name)
 
-  return `${ansi(BLUE, name)} ${ansi(EFFORT[sent] ?? WHITE, `${sent}`)}`
+  return `${ansi(BLUE, name)} ${ansi(EFFORT[sent], `${sent}`)}`
 }
 
 // tokenCount is the latest request's input and all of the agent's output so far, part of which

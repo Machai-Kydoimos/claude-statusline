@@ -54,6 +54,9 @@ def test_the_schema_has_the_scripts_names_in_its_order(runtime_dir: Path) -> Non
     said = script_says(runtime_dir)
     keys = SCHEMA["properties"]
     assert keys["level"]["enum"] == said["levels"]
+    assert keys["wording"]["enum"] == said["wordings"]
+    assert len(keys["wording"]["enumDescriptions"]) == len(said["wordings"])
+    assert keys["wording"]["default"] == said["wording"]  # what a config that has none gets
     own = keys["layout"]["anyOf"][0]
     assert dict(zip(own["enum"], own["enumDescriptions"], strict=True)) == said["layouts_about"]
     segments = [segment["name"] for segment in said["segments"]]
@@ -72,6 +75,7 @@ def test_the_schema_has_the_scripts_names_in_its_order(runtime_dir: Path) -> Non
         {},
         {"$schema": SCHEMA["$id"]},
         {"level": "lean", "layout": "columns", "loki": LOKI},
+        {"wording": "medium"},
         {"show": {"money": False, "where": True, "5h.spend": True, "context.compact": False}},
         {"loki": "https://loki.example.org/loki/api/v1/query"},
     ],
@@ -91,6 +95,8 @@ def test_both_take_a_config_without_mistakes(config: JsonObject, runtime_dir: Pa
         {"level": 5},
         {"layout": "Wide"},
         {"layout": ["lines"]},
+        {"wording": "loud"},
+        {"wording": 1},
         {"show": ["cost"]},
         {"show": {"cahce": False}},
         {"show": {"cost": "no"}},

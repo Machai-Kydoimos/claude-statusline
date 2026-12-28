@@ -113,20 +113,24 @@ def test_minimal_is_lean_without_where_and_today_on_one_line(
 def test_compact_packs_whole_lines_while_they_fit(runtime_dir: Path, loki: FakeLoki) -> None:
     """At any width the packed rows are the four lines in order, split only where they meet.
 
-    Lean makes that exact: it holds only essentials, which never drop. A row with two lines
-    in it fits.
+    Lean makes that exact: it holds only essentials, which never drop. Every row fits: a line
+    too long for one goes on in another.
     """
     payload = live(loki)
     four = shown(
         payload, runtime_dir, loki_url=loki.url, config={"level": "lean", "layout": "lines"}
     )
     assert len(four) == len(LINES)
+    longest = max(map(width, four))
     for columns in (400, 166, 120, 90, 60):
         rows = shown(
             payload, runtime_dir, columns=columns, loki_url=loki.url, config={"level": "lean"}
         )
-        assert " ┃ ".join(rows) == " ┃ ".join(four), columns
-        assert all(width(row) <= columns - 4 for row in rows if " ┃ " in row), (columns, rows)
+        packed, lines = (" ┃ ".join(lines) for lines in (rows, four))
+        if longest <= columns - 4:
+            assert packed == lines, columns
+        assert packed.replace("┃", "│") == lines.replace("┃", "│"), columns
+        assert all(width(row) <= columns - 4 for row in rows), (columns, rows)
     assert len(shown(payload, runtime_dir, loki_url=loki.url, config={"level": "lean"})) == 1
 
 
@@ -180,7 +184,7 @@ def test_hiding_every_line_prints_nothing_and_still_exits_0(runtime_dir: Path) -
 def test_a_broken_file_says_so_and_keeps_the_defaults(runtime_dir: Path, loki: FakeLoki) -> None:
     """The warning goes in front of line 1; everything else is as with no file."""
     payload = live(loki)
-    default = shown(payload, runtime_dir, loki_url=loki.url)
+    default = shown(payload, runtime_dir, loki_url=loki.url, config={"wording": "long"})
     broken = shown(payload, runtime_dir, loki_url=loki.url, config="{not json")
     assert broken[0] == "⚠ config: not valid JSON │ " + default[0]
     assert broken[1:] == default[1:]
@@ -194,13 +198,14 @@ def test_mistakes_are_named(runtime_dir: Path) -> None:
         config={
             "levle": "lean",
             "layout": "wide",
+            "wording": "loud",
             "show": {"cahce": False, "cost": "no"},
             "loki": True,
         },
     )
     assert lines[0].startswith(
-        "⚠ config: unknown key 'levle', unknown layout 'wide', unknown name 'cahce', cost must"
-        " be true or false, loki is not an http(s) URL │ "
+        "⚠ config: unknown key 'levle', unknown layout 'wide', unknown wording 'loud', unknown"
+        " name 'cahce', cost must be true or false, loki is not an http(s) URL │ "
     ), lines[0]
 
 
@@ -315,7 +320,7 @@ def test_every_segment_drawn_has_its_name_line_and_tier_in_the_list() -> None:
     [block] = re.findall(r"^SEGMENTS=\(\n(.*?)^\)", src, re.DOTALL | re.MULTILINE)
     listed = {n: (line, int(t)) for n, line, t in re.findall(r"([\w.]+):(\w+):(\d)", block)}
     tiers: dict[str, set[str]] = {}
-    for number, tier, quoted in re.findall(r'\bseg ([1-4]) (\S+) ("[^"]+"|[\w.]+) ', src):
+    for number, tier, quoted in re.findall(r'\bseg ([1-4]) (\S+) ("[^"]+"|[\w.]+)', src):
         name = quoted.strip('"')
         names = [name.replace("${label}", w).replace("$label", w) for w in ("5h", "7d")]
         if name == "$label":
@@ -344,7 +349,7 @@ def test_set_writes_the_file_and_list_reads_it(runtime_dir: Path) -> None:
         "level": "lean",
         "show": {"money": False, "version": True},
     }
-    assert "level   lean (config) · layout compact · loki none" in result.stdout
+    assert "level   lean (config) · layout compact · wording long · loki none" in result.stdout
     listing = cli(runtime_dir, "--list")
     assert listing.returncode == 0, listing.stderr
     for row in [
@@ -372,6 +377,7 @@ def test_set_refuses_what_it_cannot_write_and_leaves_the_file(runtime_dir: Path)
         "cache=maybe",
         "layout=wide",
         "layout=lines compact",
+        "wording=longer",
         "loki=ftp://x",
         "nokey",
     ]:
@@ -399,6 +405,18 @@ def test_set_takes_every_layout_that_json_lists(runtime_dir: Path) -> None:
     listing = printed(cli(runtime_dir, "--list"))
     for layout in layouts:
         assert re.search(rf"^(?:layouts)? +{layout} +\S", listing, re.MULTILINE), listing
+
+
+def test_set_takes_every_wording_that_json_lists(runtime_dir: Path) -> None:
+    """The /sl command offers the wordings --json names; `wording=` goes back to the default."""
+    for wording in json.loads(printed(cli(runtime_dir, "--json")))["wordings"]:
+        listing = printed(cli(runtime_dir, "--set", f"wording={wording}"))
+        assert f" · wording {wording} · " in listing
+        assert json.loads((runtime_dir / "config.json").read_text()) == {"wording": wording}
+        doc = json.loads(printed(cli(runtime_dir, "--json")))
+        assert (doc["wording"], doc["problems"]) == (wording, [])
+    assert " · wording long · " in printed(cli(runtime_dir, "--set", "wording="))
+    assert json.loads((runtime_dir / "config.json").read_text()) == {}
 
 
 def test_set_keeps_a_linked_file_linked(runtime_dir: Path, tmp_path: Path) -> None:
@@ -454,11 +472,13 @@ def test_json_says_what_list_says_for_programs(runtime_dir: Path) -> None:
         "level_from": "config",
         "layout": "compact",
         "layout_from": "level",
+        "wording": "long",
         "loki": None,
         "show": {"money": False, "version": True},
         "levels": ["minimal", "lean", "standard", "full"],
         "layouts": ["lines", "compact", "columns", "split", "single", "panel", "budget"],
         "layout_dir": str(runtime_dir / "layouts"),
+        "wordings": ["short", "medium", "long"],
         "lines": ["where", "session", "usage", "account"],
         "problems": ["config: unknown name 'verison'"],
     }

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Claude Code status line script
-# Receives JSON via stdin; outputs up to four lines, one question each, or the same
-# segments in another layout, as the configuration below selects (by default all of it as
-# lines, Loki's figures given a Loki):
+# Receives JSON via stdin; outputs four lines, one question each, or the same segments in
+# another layout, as the configuration below selects (by default all of it as lines, Loki's
+# figures given a Loki). A line with nothing to show is left out, and one whose essentials
+# are too long for the terminal goes on in another:
 #   1: where     — working directory (+ added dirs; the project, when outside it) · repo ·
 #                  git branch, dirty, ahead/behind · worktree (+ the branch it came
 #                  from) · PR/MR
@@ -21,14 +22,17 @@
 #                  payload, so they stay when Loki is down.
 #
 # Segments carry a tier (0 essential, 1 useful, 2 extra, 3 redundant). If a line
-# does not fit the width Claude Code shows, its highest tier drops first (see admit),
-# so overflow eats the least valuable segment rather than truncating whatever happens
-# to be last. A glued segment (seg's 6th argument) joins the one before it with a space
-# instead of a separator: a detail that drops on its own, so its tier is never below its
-# anchor's. Columns drop by tier too, to fit the terminal's height as well (see
-# emit_columns). The config's level shows the tiers up to its own, and its "show" turns
-# named segments on or off (Configuration). A 7th argument is the tier to drop with,
+# does not fit the width Claude Code shows, its long names are cut (see fit), and then its
+# highest tier drops first (see admit), so overflow eats the least valuable segment rather
+# than truncating whatever happens to be last. A glued segment (seg's 4th argument) joins the
+# one before it with a space instead of a separator: a detail that drops on its own, so its
+# tier is never below its anchor's. Columns drop by tier too, to fit the terminal's height as
+# well (see emit_columns). The config's level shows the tiers up to its own, and its "show"
+# turns named segments on or off (Configuration). A 5th argument is the tier to drop with,
 # where that is not the tier to show with.
+#
+# Segments are worded in as few letters as say it, and in plain words where their row has the
+# room (see say and grow). Their icons are in one table, ICON.
 #
 # Source and history: https://github.com/Machai-Kydoimos/claude-statusline, whose git
 # log goes back to the single-line version of June 2026. Its tools/install.sh copies
@@ -38,7 +42,7 @@
 
 # The release this file belongs to, as CHANGELOG.md names it. --version answers before
 # the bash check below, so a copy can say which release it is under any bash.
-VERSION=1.3.0
+VERSION=1.4.0
 if [ "${1:-}" = --version ]; then printf 'claude-statusline %s\n' "$VERSION"; exit 0; fi
 
 # bash 5 or later, which macOS does not ship (its bash is 3.2). This runs before
@@ -50,8 +54,8 @@ if [ "${BASH_VERSINFO[0]:-0}" -lt 5 ]; then
   printf '%s\n' "$need" >&2; exit 1
 fi
 
-# ${#s} must count CHARACTERS (UTF-8 ctype) for text_width below, while printf/awk
-# must keep a "." decimal point. LC_ALL=C would give bytes, so set the two apart.
+# ${#s} must count CHARACTERS (UTF-8 ctype) for text_width below, while printf must
+# keep a "." decimal point. LC_ALL=C would give bytes, so set the two apart.
 # The ctype is the first UTF-8 one that works, of the caller's own, C.UTF-8, the
 # caller's LANG, en_US.UTF-8 and UTF-8: not every system has C.UTF-8 (macOS 26 does),
 # and bash warns on stderr of a locale it lacks, which the braces keep quiet.
@@ -88,7 +92,8 @@ fi
 # ── Configuration ─────────────────────────────────────────────────────────────
 # What shows is set in ~/.config/claude-statusline/config.json ($XDG_CONFIG_HOME, or
 # the file STATUSLINE_CONFIG names). Every key is optional:
-#   {"level": "standard", "layout": "compact", "show": {"money": false, "version": true},
+#   {"level": "standard", "layout": "compact", "wording": "medium",
+#    "show": {"money": false, "version": true},
 #    "loki": "http://127.0.0.1:3000/api/datasources/proxy/uid/loki/loki/api/v1/query"}
 # level   lean shows tier 0, standard tiers 0-1, full every tier (the default); minimal
 #         is lean without the where line and today. STATUSLINE_LEVEL, set where Claude
@@ -98,6 +103,9 @@ fi
 #         compact: the lines packed into as few as fit, ┃ between them; columns: the lines
 #         side by side, a segment to a row. Unless this says otherwise, lean and minimal
 #         are compact and the rest lines.
+# wording how far a value's words go where its row has room for them: short is "5h:31%(4h20m)",
+#         medium "5h limit 31% · resets 4h20m" and long, the default, "5-hour limit 31% ·
+#         resets in 4h20m". No value is dropped to make room for a longer wording.
 # show    true or false for a line (where, session, usage, account), a group of
 #         segments across lines (money, limits), a segment or a segment's detail
 #         ("5h.spend"), whatever the level. A segment's own key decides, else its
@@ -159,6 +167,9 @@ declare -A LAYOUT_ABOUT=(
   [panel]="Three columns: the work, this session, the limits; from about 80 columns."
   [budget]="Three rows, money first: this session, this prompt, the last hour, today."
 )
+# The wordings, each with the steps that a value may take to it, by say's letters
+WORDINGS=(short medium long)
+declare -A WORDING_STEPS=([short]="s" [medium]="s m" [long]="s m l")
 declare -A LEVEL_LAYOUT=([minimal]=compact [lean]=compact [standard]=lines [full]=lines)
 declare -A LEVEL_SHOW=([minimal]="where=false today=false")
 declare -A SEG_LINE=() SEG_TIER=() SHOW=() PLACED=()
@@ -184,17 +195,18 @@ CFG_JQ='
       else
         "cfg_level=" + ($c.level // "" | clean | @sh),
         "cfg_layout=" + ($c.layout // "" | clean | @sh),
+        "cfg_wording=" + ($c.wording // "" | clean | @sh),
         "cfg_loki=" + ($c.loki // "" | clean | @sh),
         "cfg_show=" + ($c.show // {} | if type == "object" then to_entries
                        | map("\(.key | gsub("[^A-Za-z0-9._-]"; "?"))=\(.value
                              | if type == "boolean" then tostring else "?" end)") | join(" ")
                        else "" end | @sh),
         "cfg_probs=" + ([($c.show // {} | select(type != "object") | "show is not an object"),
-                         ($c | keys_unsorted - ["$schema", "level", "layout", "show", "loki"] | .[]
+                         ($c | keys_unsorted - ["$schema", "level", "layout", "wording", "show", "loki"] | .[]
                           | "unknown key \u0027\(clean)\u0027")] | join(", ") | @sh)
       end;'
 cfg_parse() {   # the file's text → cfg_* (a render gets them from its payload call)
-  cfg_level="" cfg_layout="" cfg_loki="" cfg_show="" cfg_probs=""
+  cfg_level="" cfg_layout="" cfg_wording="" cfg_loki="" cfg_show="" cfg_probs=""
   eval "$(jq -nr --arg cfg "$cfg_text" "$CFG_JQ cfgvars" 2>/dev/null)"
 }
 known() {       # <name>: a segment, a group or a line
@@ -270,8 +282,8 @@ layout_load() {
   fi
 }
 placed() { [ -n "${PLACED[${1%%.*}]+x}${PLACED[$2]+x}" ]; }   # <segment> <its line>
-# cfg_* → level, MAX_TIER, layout, SHOW and LOKI_URL. Whatever is wrong goes to PROBLEMS,
-# which lead line 1: a broken file shows the defaults and says so, never a blank line.
+# cfg_* → level, MAX_TIER, layout, wording, STEPS, SHOW and LOKI_URL. Whatever is wrong goes to
+# PROBLEMS, which lead line 1: a broken file shows the defaults and says so, never a blank line.
 PROBLEMS=()
 cfg_load() {
   local kv k v joined probs=() unknown=() nonbool=() kvs=()
@@ -293,6 +305,11 @@ cfg_load() {
   if ! is_layout "$layout"; then
     probs+=("unknown layout '${layout}'"); layout=${LEVEL_LAYOUT[$level]}
   fi
+  wording=${cfg_wording:-long}
+  if [ -z "${WORDING_STEPS[$wording]+x}" ]; then
+    probs+=("unknown wording '${wording}'"); wording=long
+  fi
+  STEPS=${WORDING_STEPS[$wording]}
   SHOW=()
   read -ra kvs <<< "${LEVEL_SHOW[$level]:-} ${cfg_show:-}"
   for kv in "${kvs[@]}"; do
@@ -355,14 +372,14 @@ shown() { decide "$1" "${SEG_TIER[$1]}" "${SEG_LINE[$1]}"; }   # <name>: by its 
 cli_usage() {
   printf '%s\n' 'usage: statusline.sh --list | --json | --version' \
     '       statusline.sh --layout name         print a layout as a file, to start your own from' \
-    '       statusline.sh --set name=value...   name: level, layout, loki or a show name;' \
-    '                                           name= removes it' >&2
+    '       statusline.sh --set name=value...   name: level, layout, wording, loki or a show' \
+    '                                           name; name= removes it' >&2
 }
 cli_header() {
   local f=$cfg_file k keys=""
   [ -f "$f" ] || f+=" (none yet: every default)"
-  printf 'config  %s\nlevel   %s (%s) · layout %s · loki %s\n' "$f" "$level" "$level_from" \
-    "$layout" "${LOKI_URL:-none}"
+  printf 'config  %s\nlevel   %s (%s) · layout %s · wording %s · loki %s\n' "$f" "$level" \
+    "$level_from" "$layout" "$wording" "${LOKI_URL:-none}"
   if [ "$SHOW_N" -gt 0 ]; then
     for k in "${!SHOW[@]}"; do keys+="${k}=${SHOW[$k]}"$'\n'; done
     printf 'show    %s\n' "$(LC_ALL=C sort <<< "${keys%$'\n'}" | paste -sd ' ' -)"
@@ -431,6 +448,8 @@ cli_list() {
   s=layouts
   for n in "${NAMES[@]}"; do printf '%-8s%-8s %s\n' "$s" "$n" "$(layout_about "$n")"; s=""; done
   printf '        your own: %s/<name>.json, from --layout <name>\n' "$LAYOUT_DIR"
+  printf 'wording short: 5h:31%%(4h20m) · medium: 5h limit 31%% · resets 4h20m\n'
+  printf '        long: 5-hour limit 31%% · resets in 4h20m; each as far as a row has room\n'
   [ "${#PROBLEMS[@]}" -eq 0 ] || { printf '\nproblems: %s\n' "${PROBLEMS[*]}"; return 1; }
 }
 # --list for programs: the config, and each segment with whether it shows and why
@@ -453,15 +472,17 @@ cli_json() {
     --arg layout_from "$layout_from" --arg loki "${LOKI_URL:-}" --arg shows "$shows" \
     --arg problems "$listed" --arg levels "${LEVELS[*]}" --arg lines "${LINE_NAMES[*]:1}" \
     --arg layouts "${NAMES[*]}" --arg abouts "$abouts" --arg layout_dir "$LAYOUT_DIR" \
+    --arg wording "$wording" --arg wordings "${WORDINGS[*]}" \
     --arg money "${GROUP[money]}" --arg limits "${GROUP[limits]}" '
     def rows($t): $t | split("\n") | map(select(. != ""));
     def blank: if . == "" then null else . end;
     { version: $version, config: $config, exists: ($exists == "1"),
       level: $level, level_from: $level_from, layout: $layout, layout_from: $layout_from,
-      loki: ($loki | blank),
+      wording: $wording, loki: ($loki | blank),
       show: (rows($shows) | map(split("=") | {key: .[0], value: (.[1] == "true")}) | from_entries),
       levels: ($levels | split(" ")), layouts: ($layouts | split(" ")), layout_dir: $layout_dir,
       layouts_about: (rows($abouts) | map(capture("^(?<key>[^=]*)=(?<value>.*)$")) | from_entries),
+      wordings: ($wordings | split(" ")),
       lines: ($lines | split(" ")),
       groups: {money: ($money | split(" ")), limits: ($limits | split(" "))},
       segments: (rows(.) | map(split("\t") | {
@@ -488,6 +509,8 @@ cli_set() {
       layout) [ -z "$v" ] || is_layout "$v" ||
                 { layout_names; printf 'statusline.sh --set: no layout %s, only %s; your own go in %s\n' \
                     "$v" "${NAMES[*]}" "$LAYOUT_DIR" >&2; return 2; } ;;
+      wording) [ -z "$v" ] || [ -n "${WORDING_STEPS[$v]+x}" ] ||
+                { echo "statusline.sh --set: wording is short, medium or long" >&2; return 2; } ;;
       loki)   [ "$v" = false ] && v=""
               [ -z "$v" ] || [[ $v =~ ^https?://[^[:space:]]+$ ]] ||
                 { echo "statusline.sh --set: loki is an http(s) URL, or empty for none" >&2; return 2; } ;;
@@ -503,7 +526,7 @@ cli_set() {
   base=$cfg_text
   [[ $base =~ ^[[:space:]]*$ ]] && base='{}'
   new=$(jq 'reduce ($ARGS.positional[] | capture("^(?<k>[^=]*)=(?<v>.*)$"; "s")) as $o (.;
-              if ($o.k | IN("level", "layout", "loki")) then
+              if ($o.k | IN("level", "layout", "wording", "loki")) then
                 (if $o.v == "" then del(.[$o.k]) else .[$o.k] = $o.v end)
               elif $o.v == "" then del(.show[$o.k])
               else .show[$o.k] = ($o.v == "true") end)
@@ -535,6 +558,8 @@ input=$(cat)
 # ── ANSI colors, as real escape bytes ────────────────────────────────────────
 # Lines are printed with %s, never %b: %b also interprets backslashes in payload
 # text, and a session title containing "\c" cut line 1 short.
+# There is no white, which a light background swallows. Text without a color gets one from
+# Claude Code's own theme, light on dark and dark on light (measured on 2.1.358).
 ESC=$'\033'
 BEL=$'\a'
 RESET="${ESC}[0m"
@@ -547,21 +572,25 @@ FG_RED="${ESC}[31m"
 FG_CYAN="${ESC}[36m"
 FG_MAGENTA="${ESC}[35m"
 FG_BLUE="${ESC}[34m"
-FG_WHITE="${ESC}[37m"
-FG_BRIGHT_WHITE="${ESC}[97m"
 
 BG_RED="${ESC}[41m"
 BG_YELLOW="${ESC}[43m"
 BG_GREEN="${ESC}[42m"
 
+# ── Icons ────────────────────────────────────────────────────────────────────
+# Every icon, so that another one, or one for another segment, is an entry here. A segment's own
+# stands in front of it at every wording, to lead the eye; fast, thinking and warning are marks
+# inside a text. An emoji brings its colors, and a sign drawn as text takes one from ICON_COLOR.
+declare -A ICON=([git]=⎇ [duration]=⏱ [hour]=🔥 [fast]=⚡ [thinking]=🧠 [warning]=⚠)
+declare -A ICON_COLOR=([git]="${FG_MAGENTA}${BOLD}" [duration]=$FG_CYAN)
+
 HSEP="${DIM}┃${RESET}"        # between two rows packed into one, 3 columns with its spaces
-DOT="${DIM}·${RESET}"
 # Claude Code indents each line 2 columns and cuts one wider than COLUMNS - 4 with "…"
 # (measured on 2.1.351 and 2.1.353, as the statusline docs say). A statusLine "padding"
 # of p in settings.json takes 2p more; this one sets none.
 LIMIT=$(( ${COLUMNS:-200} - 4 ))
-# Columns trade width for height, so they get a limit there too: a sixth of the
-# terminal, or the four rows that lines take, whichever is more.
+# Columns trade width for height, and so do rows that go on in another, so there is a limit
+# there too: a sixth of the terminal, or the four rows that lines take, whichever is more.
 MAX_ROWS=$(( ${LINES:-40} / 6 ))
 [ "$MAX_ROWS" -ge 4 ] || MAX_ROWS=4
 
@@ -590,26 +619,24 @@ color_by_pct_inv() {
 # ── Helper: progress bar (10 cells) ─────────────────────────────────────────
 progress_bar() {
   local pct="$1"
-  local width=10 int_pct filled empty i bar="" color
+  local width=10 int_pct filled empty i bar=""
   int_pct=$(printf "%.0f" "$pct" 2>/dev/null) || int_pct=0
   filled=$(( int_pct * width / 100 ))
   [ "$filled" -gt "$width" ] && filled=$width
   [ "$filled" -lt 0 ] && filled=0
   empty=$(( width - filled ))
-  color=$(color_by_pct "$pct")
   for (( i=0; i<filled; i++ )); do bar="${bar}█"; done
   for (( i=0; i<empty;  i++ )); do bar="${bar}░"; done
-  printf '%s%s%s' "$color" "$bar" "$RESET"
+  printf '%s' "$bar"
 }
 
 # ── Helper: humanize milliseconds → "1h32m" / "12m" / "45s" ─────────────────
 humanize_ms() {
-  awk -v ms="$1" 'BEGIN {
-    t = ms / 1000
-    if      (t >= 3600) printf "%dh%02dm", t/3600, (t%3600)/60
-    else if (t >= 60)   printf "%dm",      t/60
-    else                printf "%ds",      t
-  }'
+  local secs=$(( $1 / 1000 ))
+  if   [ "$secs" -ge 3600 ]; then printf "%dh%02dm" $(( secs / 3600 )) $(( secs % 3600 / 60 ))
+  elif [ "$secs" -ge 60 ];   then printf "%dm" $(( secs / 60 ))
+  else                            printf "%ds" "$secs"
+  fi
 }
 
 # ── Helper: humanize a future unix timestamp → "2h50m" / "43m" / "1d21h" ────
@@ -665,7 +692,7 @@ window_label() {   # <var> <tokens>
 WIDE_SYMBOLS=⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕♈♉♊♋♌♍♎♏♐♑♒♓♿⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛺⛽✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕
 text_width() {
   TEXT_W=${#1}
-  [[ $1 == *[![:ascii:]·⎇↑↓⇐≤≥×−⏱⚠]* ]] || return 0
+  [[ $1 == *[![:ascii:]·⎇↑↓⇐≤≥×−⏱⚠…█░]* ]] || return 0
   local rest=$1 ascii char c w=1 joined=""         # w: the width of the character before
   while ascii=${rest%%[![:ascii:]]*}; rest=${rest:${#ascii}}; [ -n "$rest" ]; do
     [ -z "$ascii" ] || w=1 joined=""
@@ -681,8 +708,10 @@ text_width() {
     elif (( (c >= 0x1100 && c <= 0x115F) || (c >= 0x2E80 && c <= 0xA4CF && c != 0x303F) ||
             (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF) ||
             (c >= 0xFE30 && c <= 0xFE6F) || (c >= 0xFF01 && c <= 0xFF60) ||
-            (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x1F300 && c <= 0x1F64F) ||
-            (c >= 0x1F680 && c <= 0x1F6FF) || (c >= 0x1F900 && c <= 0x1FAFF) ||
+            (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x1F18E && c <= 0x1F19A) ||
+            (c >= 0x1F200 && c <= 0x1F265) || (c >= 0x1F300 && c <= 0x1F64F) ||
+            (c >= 0x1F680 && c <= 0x1F6FF) || (c >= 0x1F7E0 && c <= 0x1F7F0) ||
+            (c >= 0x1F900 && c <= 0x1FAFF) ||
             (c >= 0x20000 && c <= 0x3FFFD) )) || [[ $WIDE_SYMBOLS == *"$char"* ]]; then
       TEXT_W=$(( TEXT_W + 1 )) w=2
     else w=1
@@ -690,27 +719,93 @@ text_width() {
   done
 }
 
-# ── Segment collection: seg <line> <tier> <name> <visible-text> <rendered-text> [glue] [drop]
-# A non-empty 6th argument glues the segment to the one before it, and a 7th is the tier it
-# drops with (see the header). The config decides first, by name and tier, and a glued
-# detail goes when its anchor does.
-# What is kept, by name: its rendered text, its width, the tier it drops with and whether it
-# is glued; each line's segments in drawing order; and each segment's parts, itself and its
-# details. A detail can stand alone, as the 5-hour spend does before there is a limit.
-declare -A S_TEXT=() S_WIDE=() S_DROP=() S_GLUE=() DRAWN=() PARTS=()
+# ── Helpers: a long name, cut ─────────────────────────────────────────────────
+# A path keeps its two ends, and so does a branch that is made like one:
+# ~/work/api/services/login → ~/…/login. Any other name keeps 25 columns, and gets an ….
+ends() {   # <var> <path>
+  local root="" rest=$2
+  [[ $rest != /* ]] || root=/ rest=${rest#/}
+  [[ $rest != */*/* ]] || rest="${rest%%/*}/…/${rest##*/}"
+  printf -v "$1" '%s%s' "$root" "$rest"
+}
+clip() {   # <var> <name>
+  local cut=$2 n=25
+  text_width "$cut"
+  if (( TEXT_W > 26 )); then
+    cut=${2:0:n}; text_width "$cut"
+    while (( TEXT_W > 25 )); do                             # wide characters: fewer of them
+      n=$(( n - (TEXT_W - 24) / 2 )) cut=${2:0:n}; text_width "$cut"
+    done
+    while [[ $cut == *[[:space:]] || $cut == *$'\u200d' ]]; do cut=${cut%?}; done
+    cut+=…
+  fi
+  printf -v "$1" '%s' "$cut"
+}
+
+# ── A value's wordings: say <wordings> <color> <text> ─────────────────────────
+# A value is worded in up to four ways, side by side. say adds a text to each wording that its
+# first argument names by letter, and seg, below, takes what was said:
+#   s  short: as few letters as say it. Rows are fitted with it, so that no word costs a
+#      value its place
+#   m  medium, and l, long: for the room that a row has left over (see grow), as far as the
+#      config's wording lets them
+#   c  cut: a long name made shorter, for a row with no room for the whole (see fit)
+# Every value says all of s, m and l, alike or not. Any emoji or other wide character has to be
+# the same in the three, since their widths are told apart by counting characters.
+VIS=() REN=()                 # what was said, for c, s, m and l: as it reads, and in its colors
+LINK=""                       # the address that it links to, if any
+say() {
+  [ -n "$3" ] || return 0
+  case $1 in *c*) VIS[0]+=$3 REN[0]+="$2$3${2:+$RESET}" ;; esac
+  case $1 in *s*) VIS[1]+=$3 REN[1]+="$2$3${2:+$RESET}" ;; esac
+  case $1 in *m*) VIS[2]+=$3 REN[2]+="$2$3${2:+$RESET}" ;; esac
+  case $1 in *l*) VIS[3]+=$3 REN[3]+="$2$3${2:+$RESET}" ;; esac
+}
+
+# ── Segment collection: seg <line> <tier> <name> [glue] [drop] ─────────────────
+# Keeps what was said, and the segment's icon in front of it. A non-empty 4th argument glues
+# the segment to the one before it, and a 5th is the tier it drops with (see the header). The
+# config decides first, by name and tier, and a glued detail goes when its anchor does.
+# What is kept, by name: the text it now has and its width, the characters of its short
+# wording, the tier it drops with and whether it is glued; its other wordings, by name:letter;
+# each line's segments in drawing order; and each segment's parts, itself and its details. A
+# detail can stand alone, as the 5-hour spend does before there is a limit.
+declare -A S_TEXT=() S_WIDE=() S_LEN=() S_DROP=() S_GLUE=() W_TEXT=() W_WIDE=() DRAWN=() PARTS=()
 ANCHOR=""                     # whether the last unglued segment was kept
 seg() {
-  local line=${LINE_NAMES[$1]} tier=$2 name=$3 of=${3%%.*}
+  local line=${LINE_NAMES[$1]} tier=$2 name=$3 glue=${4:-} of=${3%%.*} keep="" icon="" pre="" post="" w
   [ -n "${SEG_TIER[$name]+x}" ] || PROBLEMS+=("unregistered segment '${name}'")
-  if [ -z "${6:-}" ]; then ANCHOR=""; elif [ -z "$ANCHOR" ]; then return 0; fi
-  if [ "$SHOW_N" -gt 0 ]; then decide "$name" "$tier" "$line" || return 0
-  elif [ "$tier" -gt "$MAX_TIER" ]; then return 0; fi
-  text_width "$4"
-  S_TEXT[$name]=$5 S_WIDE[$name]=$TEXT_W S_DROP[$name]=${7:-$tier} S_GLUE[$name]=${6:-}
-  [ -n "${6:-}" ] || ANCHOR=1
-  [ -n "${PARTS[$of]+x}" ] || DRAWN[$line]+=" $of"
-  PARTS[$of]+=" $name"
+  if [ -n "$glue" ] && [ -z "$ANCHOR" ]; then :
+  elif [ "$SHOW_N" -gt 0 ]; then ! decide "$name" "$tier" "$line" || keep=1
+  elif [ "$tier" -le "$MAX_TIER" ]; then keep=1; fi
+  [ -n "$glue" ] || ANCHOR=$keep
+  if [ -n "$keep" ]; then
+    [ -z "$LINK" ] || pre="${ESC}]8;;${LINK}${BEL}" post="${ESC}]8;;${BEL}"
+    if [ -n "${ICON[$name]:-}" ]; then
+      icon="${ICON[$name]} " pre+="${ICON_COLOR[$name]:-}${ICON[$name]}${ICON_COLOR[$name]:+$RESET} "
+    fi
+    text_width "$icon${VIS[1]}"; w=$TEXT_W
+    S_TEXT[$name]=$pre${REN[1]}$post S_WIDE[$name]=$w S_LEN[$name]=${#VIS[1]}
+    S_DROP[$name]=${5:-$tier} S_GLUE[$name]=$glue
+    if [ "${VIS[2]}" != "${VIS[1]}" ]; then
+      W_TEXT[$name:m]=$pre${REN[2]}$post W_WIDE[$name:m]=$(( w + ${#VIS[2]} - ${#VIS[1]} ))
+    fi
+    if [ "${VIS[3]}" != "${VIS[2]}" ]; then
+      W_TEXT[$name:l]=$pre${REN[3]}$post W_WIDE[$name:l]=$(( w + ${#VIS[3]} - ${#VIS[1]} ))
+    fi
+    if [ -n "${VIS[0]:-}" ]; then
+      text_width "$icon${VIS[0]}"
+      if (( w - TEXT_W >= 4 )); then                         # for less, a name is worth its columns
+        W_TEXT[$name:c]=$pre${REN[0]}$post W_WIDE[$name:c]=$TEXT_W
+        W_TEXT[$name:s]=${S_TEXT[$name]} W_WIDE[$name:s]=$w
+      fi
+    fi
+    [ -n "${PARTS[$of]+x}" ] || DRAWN[$line]+=" $of"
+    PARTS[$of]+=" $name"
+  fi
+  VIS=() REN=() LINK=""
 }
+reword() { S_TEXT[$1]=${W_TEXT[$1:$2]} S_WIDE[$1]=${W_WIDE[$1:$2]}; }   # <name> <letter>
 
 # ── Measure a row, or a line of packed ones, as ROW_W ─────────────────────────
 # Takes its names, a segment's details after it, and skips those in GONE. A detail costs one
@@ -755,24 +850,93 @@ admit() {
 }
 
 # ── Fit a row to LIMIT by itself ───────────────────────────────────────────────
-# All of it, or its essentials (tier 0, which never drop, so they can overflow) and the most
-# useful of the rest. Where even the first of those is too long, a shorter one may do.
+# All of it, with its long names cut if need be, the one that gains the most first. If that
+# won't do, its essentials (tier 0, which never drop, so they can overflow) and the most useful
+# of the rest. Where even the first of those is too long, a shorter one may do.
 fit() {
-  local name
+  local name gain best pick=""
   for name in $1; do GONE[$name]=""; done
   measure "$1"
+  while [ "$ROW_W" -gt "$LIMIT" ]; do
+    best=0
+    for name in $1; do
+      [ -n "${W_WIDE[$name:c]:-}" ] || continue
+      gain=$(( S_WIDE[$name] - ${W_WIDE[$name:c]} ))
+      if [ "$gain" -gt "$best" ]; then best=$gain pick=$name; fi
+    done
+    [ "$best" -gt 0 ] || break
+    reword "$pick" c; ROW_W=$(( ROW_W - best ))
+  done
   [ "$ROW_W" -gt "$LIMIT" ] || return 0
   for name in $1; do [ "${S_DROP[$name]:-0}" -eq 0 ] || GONE[$name]=1; done
   admit "$1"
   [ "$ROW_W" -gt 0 ] || admit "$1" any
 }
 
+# ── Break a row whose essentials are too long for one ─────────────────────────
+# HEAD gets as many of its segments as fit, each with its details, and REST the others. Fails
+# when the row is a single segment.
+break_row() {
+  local name before=""
+  HEAD=""
+  for name in $1; do
+    if [ -n "$before" ] && [ -z "${S_GLUE[$name]:-}" ]; then
+      measure "$before"
+      [ -z "$HEAD" ] || [ "$ROW_W" -le "$LIMIT" ] || break
+      HEAD=$before
+    fi
+    before+=" $name"
+  done
+  REST=${1#"$HEAD"}
+  [ -n "$HEAD" ]
+}
+
+# ── Longer wordings, in the room that a row has left ──────────────────────────
+# First the names that were cut are whole again, then values go from short to medium, and once
+# all of them have, on to long, so that no row mixes the three. When a row has room for some
+# only, WORD_ORDER says which: a segment goes with its details, the limits all together, and
+# the cache's history last. RANK is a name's place in it.
+WORD_ORDER=(version id "5h 7d spend" hour model git context cost cache prompt duration worktree
+  pr remote style agent diff name today errors dir repo vim telemetry notice cache.history)
+declare -A RANK=()
+for _i in "${!WORD_ORDER[@]}"; do for _n in ${WORD_ORDER[_i]}; do RANK[$_n]=$_i; done; done
+# Figures that change size all the time, by the most characters that their short wording
+# usually has. A row keeps room for these, or a word in it would come and go with a digit.
+declare -A USUAL=([context.growth]=5 [cost]=16 [diff]=11 [prompt]=22 [hour]=8)
+grow() {   # <row>, as measured
+  local step rank name need has all=1 reserve=0
+  local -a turn=()
+  for name in $1; do
+    if [ -z "${S_LEN[$name]+x}" ] || [ -n "${GONE[$name]:-}" ]; then continue; fi
+    turn[${RANK[$name]:-${RANK[${name%%.*}]:-99}}]+=" $name"
+    need=$(( ${USUAL[$name]:-0} - S_LEN[$name] ))
+    [ "$need" -le 0 ] || reserve=$(( reserve + need ))
+  done
+  for step in $STEPS; do
+    [ "$step" != l ] || [ -n "$all" ] || break
+    for rank in "${!turn[@]}"; do
+      need=$ROW_W has=""
+      for name in ${turn[rank]}; do
+        [ -n "${W_WIDE[$name:$step]:-}" ] || continue
+        has=1 need=$(( need + ${W_WIDE[$name:$step]} - S_WIDE[$name] ))
+      done
+      [ -n "$has" ] || continue
+      if (( need + reserve > LIMIT )); then [ "$step" = s ] || all=""; continue; fi
+      ROW_W=$need
+      for name in ${turn[rank]}; do
+        [ -z "${W_WIDE[$name:$step]:-}" ] || reword "$name" "$step"
+      done
+    done
+  done
+}
+
 # ── Draw a line as LINE, a row or several packed into one ─────────────────────
 # One long segment can leave room for several short ones, so whatever still fits comes back
-# first. What the line leaves over after that goes to its fills.
+# first. Then the wordings grow, and what the line leaves over after that goes to its fills.
 draw() {
   local name fills spare gap fill="" first=1
   admit "$1" any
+  grow "$1"
   fills=$ROW_FILLS spare=$(( ROW_FILLS && ROW_W < LIMIT ? LIMIT - ROW_W : 0 ))
   LINE=""
   for name in $1; do
@@ -796,21 +960,24 @@ draw() {
 # Each list becomes a column, a segment to a row with its details beside it, and every
 # cell is padded to its column's widest, so that the separators line up. While they are
 # too tall, the tallest column drops its last segment of the highest tier it has. While
-# they are too wide, the widest row's details move to a row of their own under it, 2
-# columns in, as long as that column may grow; then the highest tier drops, but only from
-# a column's widest row, since dropping from any other gains nothing. Fails when the
-# essentials alone do not fit.
+# they are too wide, what changes is in a column's widest row, since anything else gains
+# nothing: a long name is cut; then the details in the widest column's move to a row of their
+# own under it, 2 columns in, as long as that column may grow; then the repository goes
+# without its host; and then the highest tier drops. Fails when the essentials alone do not
+# fit. Longer wordings come last, where a column has room for them or can still be widened.
 emit_columns() {
   # The segments left, list after list; a detail's anchor is the segment it belongs to
-  local -a s_text=() s_wide=() s_tier=() s_col=() s_anchor=() s_cell=()
+  local -a s_name=() s_text=() s_wide=() s_tier=() s_col=() s_anchor=() s_cell=()
   local -a col_w col_h from to        # a column's width and rows; its widest row's ends
   local -a cell=() cell_w below=()    # by column * 100 + row; anchors with details under them
-  local n i r k wide total tall pick best top out gap name last=${#ROWS[@]}
+  local -a turn=() add more           # to grow: the segments by rank; what cells, columns gain
+  local n i r k w wide total tall pick best top host out gap name step rank need last=${#ROWS[@]}
   for (( n = 1; n <= last; n++ )); do
     for name in ${ROWS[n-1]}; do
       if [ -n "${S_GLUE[$name]}" ]; then s_anchor+=("${s_anchor[-1]}")
       else s_anchor+=("${#s_anchor[@]}"); fi
-      s_text+=("${S_TEXT[$name]}") s_wide+=("${S_WIDE[$name]}") s_tier+=("${S_DROP[$name]}") s_col+=("$n")
+      s_name+=("$name") s_text+=("${S_TEXT[$name]}") s_wide+=("${S_WIDE[$name]}")
+      s_tier+=("${S_DROP[$name]}") s_col+=("$n")
     done
   done
   while :; do
@@ -835,15 +1002,26 @@ emit_columns() {
       if (( col_h[n] > tall )); then tall=${col_h[n]}; fi
     done
     (( tall > MAX_ROWS || total > LIMIT )) || break
-    pick=-1 best=0
-    if (( tall <= MAX_ROWS )); then    # too wide: details go under, in the widest column first
-      for (( n = 1; n <= last; n++ )); do
-        r=${from[n]:--1}
-        if (( r >= 0 && to[n] > r && s_anchor[r] == r && col_h[n] < MAX_ROWS && col_w[n] > best )); then
-          pick=$r best=${col_w[n]}
-        fi
+    pick=-1 best=0 host=-1
+    if (( tall <= MAX_ROWS )); then    # too wide: a long name first
+      for i in "${!s_text[@]}"; do
+        n=${s_col[i]} w=${W_WIDE[${s_name[i]}:c]:-${s_wide[i]}}
+        (( w < s_wide[i] && i >= from[n] && i <= to[n] )) || continue
+        if [ "${s_name[i]}" = repo ]; then host=$i; else pick=$i; break; fi
       done
-      if (( pick >= 0 )); then below[pick]=1; continue; fi
+      if (( pick < 0 )); then          # then details go under, in the widest column first
+        for (( n = 1; n <= last; n++ )); do
+          r=${from[n]:--1}
+          if (( r >= 0 && to[n] > r && s_anchor[r] == r && col_h[n] < MAX_ROWS && col_w[n] > best )); then
+            pick=$r best=${col_w[n]}
+          fi
+        done
+        if (( pick >= 0 )); then below[pick]=1; continue; fi
+        pick=$host                     # and then the host
+      fi
+      if (( pick >= 0 )); then
+        name=${s_name[pick]}; s_text[pick]=${W_TEXT[$name:c]} s_wide[pick]=${W_WIDE[$name:c]}; continue
+      fi
     fi
     top=1                              # else drop: tier 0 never, and the highest first
     for i in "${!s_text[@]}"; do
@@ -857,6 +1035,33 @@ emit_columns() {
     (( pick >= 0 )) || return 1
     for i in "${!s_text[@]}"; do       # an anchor takes its details with it
       if (( i == pick || s_anchor[i] == pick )); then unset "s_text[$i]"; fi
+    done
+  done
+  # Longer wordings, step by step and in WORD_ORDER, as rows get them (see grow). In a column
+  # that is wide enough already they cost nothing, so here long need not wait for all the rest.
+  for i in "${!s_text[@]}"; do
+    name=${s_name[i]}; turn[${RANK[$name]:-${RANK[${name%%.*}]:-99}}]+=" $i"
+  done
+  for step in $STEPS; do
+    for rank in "${!turn[@]}"; do
+      add=() more=() need=0
+      for i in ${turn[rank]}; do
+        w=${W_WIDE[${s_name[i]}:$step]:-}
+        [ -n "$w" ] || continue
+        k=${s_cell[i]}; add[k]=$(( add[k] + w - s_wide[i] ))
+      done
+      for k in "${!add[@]}"; do
+        n=$(( k / 100 )) w=$(( cell_w[k] + add[k] - col_w[n] ))
+        if (( w > more[n] )); then need=$(( need + w - more[n] )) more[n]=$w; fi
+      done
+      if [ "${#add[@]}" -eq 0 ] || (( total + need > LIMIT )); then continue; fi
+      total=$(( total + need ))
+      for n in "${!more[@]}"; do col_w[n]=$(( col_w[n] + more[n] )); done
+      for k in "${!add[@]}"; do cell_w[k]=$(( cell_w[k] + add[k] )); done
+      for i in ${turn[rank]}; do
+        name=${s_name[i]}
+        [ -z "${W_WIDE[$name:$step]:-}" ] || s_text[i]=${W_TEXT[$name:$step]} s_wide[i]=${W_WIDE[$name:$step]}
+      done
     done
   done
   for i in "${!s_text[@]}"; do
@@ -919,7 +1124,7 @@ declare model_name model_id session_id prompt_id transcript cc_version session_n
         pc_causes pc_cause pc_detail pc_expires pc_recache \
         five_pct five_reset week_pct week_reset spend_pct spend_reset \
         ac_counts ac_on ac_saved ac_idle \
-        cfg_level cfg_layout cfg_loki cfg_show cfg_probs
+        cfg_level cfg_layout cfg_wording cfg_loki cfg_show cfg_probs
 # NOTE: (x // "") would turn `false` into "" — jq's // treats false as absent,
 # so fast_mode / prompt_cache.warm would read as unset exactly when they matter.
 # Only null may collapse to "". v() takes x's first output and turns an error or
@@ -930,6 +1135,10 @@ declare model_name model_id session_id prompt_id transcript cc_version session_n
 eval "$(printf '%s' "$input" | jq -r --arg cfg "$cfg_text" "${settings[@]}" "$CFG_JQ"'
   def v(x): [try x catch null][0] | (if . == null then "" else . end) | tostring
             | gsub("[[:cntrl:]]"; "") | @sh;
+  # What Bash reckons with is a number, and a whole one where it has no use for decimals.
+  # Anything else reads as missing, so that no calculation can fail halfway through a value.
+  def num(x): v(x | numbers);
+  def int(x): v(x | numbers | floor);
   def cause: {ttl_expired_5m: "ttl-5m", ttl_expired_1h: "ttl-1h", tools_changed: "tools",
               system_prompt_changed: "system", model_changed: "model",
               fast_mode_changed: "fast", effort_changed: "effort",
@@ -976,23 +1185,23 @@ eval "$(printf '%s' "$input" | jq -r --arg cfg "$cfg_text" "${settings[@]}" "$CF
   "pr_state="      + v(.pr.review_state),
   "pr_kind="       + v(.pr.kind),
   "pr_url="        + v(.pr.url),
-  "used_pct="      + v(.context_window.used_percentage),
-  "ctx_tokens="    + v(.context_window.total_input_tokens),
-  "ctx_size="      + v(.context_window.context_window_size),
-  "ctx_new="       + v(.context_window.current_usage | .input_tokens + .cache_creation_input_tokens),
-  "cost_usd="      + v(.cost.total_cost_usd),
-  "dur_ms="        + v(.cost.total_duration_ms),
-  "api_ms="        + v(.cost.total_api_duration_ms),
-  "lines_add="     + v(.cost.total_lines_added),
-  "lines_del="     + v(.cost.total_lines_removed),
+  "used_pct="      + num(.context_window.used_percentage),
+  "ctx_tokens="    + int(.context_window.total_input_tokens),
+  "ctx_size="      + int(.context_window.context_window_size),
+  "ctx_new="       + int(.context_window.current_usage | .input_tokens + .cache_creation_input_tokens),
+  "cost_usd="      + num(.cost.total_cost_usd),
+  "dur_ms="        + int(.cost.total_duration_ms),
+  "api_ms="        + int(.cost.total_api_duration_ms),
+  "lines_add="     + int(.cost.total_lines_added),
+  "lines_del="     + int(.cost.total_lines_removed),
   "pc_observed="   + v(.prompt_cache.caching_observed),
   "pc_warm="       + v(.prompt_cache.warm),
   "pc_ttl="        + v(.prompt_cache.ttl),
-  "pc_hit="        + v(.prompt_cache.hit_ratio),
-  "pc_misses="     + v(.prompt_cache.misses),
-  "pc_rebuilds="   + v(.prompt_cache.expected_rebuilds),
-  "pc_miss_tok="   + v(.prompt_cache.miss_recache_tokens),
-  "pc_miss_at="    + v(.prompt_cache.last_miss_at),
+  "pc_hit="        + num(.prompt_cache.hit_ratio),
+  "pc_misses="     + int(.prompt_cache.misses),
+  "pc_rebuilds="   + int(.prompt_cache.expected_rebuilds),
+  "pc_miss_tok="   + int(.prompt_cache.miss_recache_tokens),
+  "pc_miss_at="    + int(.prompt_cache.last_miss_at),
   "pc_causes="     + v(.prompt_cache.miss_causes | to_entries | sort_by(-.value, .key)
                        | map("\(.key | cause) \(.value)") | join(", ")),
   "pc_cause="      + v(.prompt_cache.last_miss_cause as $l | $l.causes | map(
@@ -1002,14 +1211,14 @@ eval "$(printf '%s' "$input" | jq -r --arg cfg "$cfg_text" "${settings[@]}" "$CF
   "pc_detail="     + v(.prompt_cache.last_miss_cause
                        | [(select(.tools_added != null) | tools),
                           (select(.system_char_delta != null) | system)] | join(", ")),
-  "pc_expires="    + v(.prompt_cache.expires_at),
-  "pc_recache="    + v(.prompt_cache.recache_tokens_if_cold),
-  "five_pct="      + v(.rate_limits.five_hour.used_percentage),
-  "five_reset="    + v(.rate_limits.five_hour.resets_at),
-  "week_pct="      + v(.rate_limits.seven_day.used_percentage),
-  "week_reset="    + v(.rate_limits.seven_day.resets_at),
-  "spend_pct="     + v(.rate_limits.spend_limit.used_percentage),
-  "spend_reset="   + v(.rate_limits.spend_limit.resets_at),
+  "pc_expires="    + int(.prompt_cache.expires_at),
+  "pc_recache="    + int(.prompt_cache.recache_tokens_if_cold),
+  "five_pct="      + num(.rate_limits.five_hour.used_percentage),
+  "five_reset="    + int(.rate_limits.five_hour.resets_at),
+  "week_pct="      + num(.rate_limits.seven_day.used_percentage),
+  "week_reset="    + int(.rate_limits.seven_day.resets_at),
+  "spend_pct="     + num(.rate_limits.spend_limit.used_percentage),
+  "spend_reset="   + int(.rate_limits.spend_limit.resets_at),
   # ac_counts: whether used_percentage counts against the auto-compact window, as it has
   # since 2.1.336
   "ac_counts="     + v(.version | [split(".")[] | tonumber] >= [2, 1, 336]),
@@ -1069,7 +1278,8 @@ esac
 
 # Working directory: where Claude's shell is now (it follows cd), with ~ for $HOME.
 # Inside the project the project's name is bold; outside it, the project follows in
-# parentheses. Git, below, reads the same directory.
+# parentheses. Git, below, reads the same directory. Cut, the path to the project and the one
+# below it keep their ends: ~/…/my-app/…/components.
 tilde_path() {   # <var> <path>: the path with ~ for $HOME
   if [ -n "${HOME:-}" ] && [ "$HOME" != / ]; then
     case $2 in
@@ -1079,7 +1289,8 @@ tilde_path() {   # <var> <path>: the path with ~ for $HOME
   fi
   printf -v "$1" '%s' "$2"
 }
-declare where_t                  # set by tilde_path, which ShellCheck cannot follow
+# Set by tilde_path, ends and clip, which ShellCheck cannot follow
+declare where_t where_cut rest_cut repo_cut branch_cut last_cut wt_cut name_cut
 project_basename=${project_dir##*/}
 [ -z "$project_basename" ] && project_basename=${current_dir##*/}
 where_dir=${current_dir:-$project_dir}
@@ -1091,39 +1302,43 @@ if [ -n "$where_dir" ]; then
   else
     tilde_path where_t "$where_dir"; where_name=${where_dir##*/}; where_rest=""
   fi
-  if [ "$where_t" = '~' ]; then where_head=""; where_name='~'
-  else where_head=${where_t%"$where_name"}; fi
-  seg 1 0 dir "${where_t}${where_rest}" \
-    "${DIM}${where_head}${RESET}${BOLD}${FG_BRIGHT_WHITE}${where_name}${RESET}${where_rest}"
+  [ "$where_t" != '~' ] || where_name='~'
+  ends where_cut "$where_t"; ends rest_cut "$where_name$where_rest"
+  say sml "$DIM" "${where_t%"$where_name"}"; say c "$DIM" "${where_cut%"$where_name"}"
+  say csml "$BOLD" "$where_name"
+  say sml "" "$where_rest"; say c "" "${rest_cut#"$where_name"}"
+  seg 1 0 dir
   if [ -z "$in_project" ] && [ -n "$project_dir" ]; then
-    seg 1 2 dir.project "(project ${project_basename})" "${DIM}(project ${project_basename})${RESET}" glue
+    say sml "$DIM" "(project ${project_basename})"; seg 1 2 dir.project glue
   fi
 fi
 
 # Directories added with /add-dir: Claude reads and edits there too
 if [ "${added_dirs:-0}" -gt 0 ] 2>/dev/null; then
-  dirs_label="+${added_dirs} dir"; [ "$added_dirs" -gt 1 ] && dirs_label="${dirs_label}s"
-  seg 1 2 dir.added "$dirs_label" "${FG_CYAN}${dirs_label}${RESET}" glue
+  word="dirs"; [ "$added_dirs" -eq 1 ] && word="dir"
+  say sm "$FG_CYAN" "+${added_dirs} ${word}"; say l "$FG_CYAN" "+${added_dirs} added ${word}"
+  seg 1 2 dir.added glue
 fi
 
 # Repository: host/owner/name as Claude Code reads it from the remote, so GitHub and
 # GitLab look alike (github.com/owner/name, gitlab.example.org/group/name). Shown
-# even when the name repeats the directory's, since the host and owner are news. A
-# host that is a domain (not an ssh alias) also gives a link to the web page.
+# even when the name repeats the directory's, since the host and owner are news; cut, it
+# goes without the host. A host that is a domain (not an ssh alias) also gives a link to the
+# web page.
 if [ -n "$repo_name" ]; then
   repo_path="${repo_owner:+$repo_owner/}${repo_name}"
-  repo_label="${repo_host:+$repo_host/}${repo_path}"
-  repo_ren="${DIM}${repo_label}${RESET}"
   if [[ $repo_host =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ && $repo_path =~ ^[A-Za-z0-9._/-]+$ ]]; then
-    repo_ren="${ESC}]8;;https://${repo_host}/${repo_path}${BEL}${repo_ren}${ESC}]8;;${BEL}"
+    LINK="https://${repo_host}/${repo_path}"
   fi
-  seg 1 2 repo "$repo_label" "$repo_ren"
+  ends repo_cut "$repo_path"
+  say sml "$DIM" "${repo_host:+$repo_host/}${repo_path}"; say c "$DIM" "$repo_cut"
+  seg 1 2 repo
 fi
 
 # Git branch + dirty + ahead/behind — one `git status` instead of five commands
 if [ -n "$current_dir" ] && command -v git >/dev/null 2>&1; then
   if gitout=$(git -C "$current_dir" status --porcelain=v2 --branch --untracked-files=no 2>/dev/null); then
-    branch=""; goid=""; ahead=0; behind=0; dirty=""
+    branch=""; goid=""; ahead=0; behind=0; dirty=""; detached=""
     while IFS= read -r gline; do
       case "$gline" in
         "# branch.head "*) branch=${gline#\# branch.head } ;;
@@ -1135,13 +1350,21 @@ if [ -n "$current_dir" ] && command -v git >/dev/null 2>&1; then
         ?*) dirty="*" ;;
       esac
     done <<< "$gitout"
-    [ "$branch" = "(detached)" ] && branch="${goid:0:7}"
+    [ "$branch" = "(detached)" ] && branch="${goid:0:7}" detached="detached at "
     if [ -n "$branch" ]; then
-      ab_vis=""
-      [ "${ahead:-0}" -gt 0 ] 2>/dev/null && ab_vis="${ab_vis} ↑${ahead}"
-      [ "${behind:-0}" -gt 0 ] 2>/dev/null && ab_vis="${ab_vis} ↓${behind}"
-      seg 1 0 git "⎇ ${branch}${dirty}${ab_vis}" \
-        "${FG_MAGENTA}${BOLD}⎇ ${branch}${dirty}${RESET}${FG_YELLOW}${ab_vis}${RESET}"
+      ends branch_cut "$branch"; branch_last=${branch_cut##*/}; clip last_cut "$branch_last"
+      say c "${FG_MAGENTA}${BOLD}" "${branch_cut%"$branch_last"}${last_cut}${dirty}"
+      say sm "${FG_MAGENTA}${BOLD}" "${branch}${dirty}"
+      say l "$FG_MAGENTA" "$detached"; say l "${FG_MAGENTA}${BOLD}" "$branch"
+      if [ -n "$dirty" ]; then say l "$DIM" " · "; say l "$FG_MAGENTA" "uncommitted changes"; fi
+      dot=" ·"
+      if [ "${ahead:-0}" -gt 0 ] 2>/dev/null; then
+        say l "$DIM" "$dot"; say csml "$FG_YELLOW" " ↑${ahead}"; say ml "$FG_YELLOW" " to push"; dot=""
+      fi
+      if [ "${behind:-0}" -gt 0 ] 2>/dev/null; then
+        say l "$DIM" "$dot"; say csml "$FG_YELLOW" " ↓${behind}"; say ml "$FG_YELLOW" " to pull"
+      fi
+      seg 1 0 git
     fi
   fi
 fi
@@ -1149,45 +1372,51 @@ fi
 # Worktree marker (--worktree sessions or any linked git worktree); a --worktree
 # session also names the branch it was made from
 if [ -n "$wt_name" ]; then
-  wt_label="wt:${wt_name}${wt_from:+ ⇐ ${wt_from}}"
-  seg 1 1 worktree "$wt_label" "${DIM}${wt_label}${RESET}"
+  clip wt_cut "$wt_name"
+  say c "$DIM" "wt:${wt_cut}"; say s "$DIM" "wt:${wt_name}${wt_from:+ ⇐ ${wt_from}}"
+  say ml "$DIM" "worktree ${wt_name}${wt_from:+ from ${wt_from}}"
+  seg 1 1 worktree
 fi
 
-# Open PR (GitHub) or MR (GitLab), colored by review state, linked when possible
+# Open PR (GitHub) or MR (GitLab), colored by review state, linked when possible. An MR is
+# pending in any open state that GitLab doesn't call mergeable, so no review is claimed of it.
 if [ -n "$pr_num" ]; then
-  if [ "$pr_kind" = "mr" ]; then pr_sym="MR !"; else pr_sym="PR #"; fi
+  if [ "$pr_kind" = "mr" ]; then pr_label="MR !${pr_num}"; else pr_label="PR #${pr_num}"; fi
+  pr_more=""
   case "$pr_state" in
-    approved)          pr_color="$FG_GREEN";  pr_suffix=" approved" ;;
-    changes_requested) pr_color="$FG_RED";    pr_suffix=" changes" ;;
-    pending)           pr_color="$FG_YELLOW"; pr_suffix=" pending" ;;
-    draft)             pr_color="$DIM";       pr_suffix=" draft" ;;
-    *)                 pr_color="$FG_CYAN";   pr_suffix="" ;;
+    approved)          pr_color=$FG_GREEN  pr_word=" approved" ;;
+    changes_requested) pr_color=$FG_RED    pr_word=" changes" pr_more=" changes requested" ;;
+    pending)           pr_color=$FG_YELLOW pr_word=" pending"
+                       [ "$pr_kind" = "mr" ] || pr_more=" review pending" ;;
+    draft)             pr_color=$DIM       pr_word=" draft" ;;
+    *)                 pr_color=$FG_CYAN   pr_word="" ;;
   esac
-  pr_label="${pr_sym}${pr_num}${pr_suffix}"
-  if [ -n "$pr_url" ]; then
-    # OSC-8 hyperlink, BEL-terminated
-    seg 1 1 pr "$pr_label" "${ESC}]8;;${pr_url}${BEL}${pr_color}${pr_label}${RESET}${ESC}]8;;${BEL}"
-  else
-    seg 1 1 pr "$pr_label" "${pr_color}${pr_label}${RESET}"
-  fi
+  LINK=$pr_url
+  say sm "$pr_color" "${pr_label}${pr_word}"; say l "$pr_color" "${pr_label}${pr_more:-$pr_word}"
+  seg 1 1 pr
 fi
 
 # ══ LINE 2: session ═══════════════════════════════════════════════════════
 
 # Session name (if set via --name or /rename)
-[ -n "$session_name" ] && \
-  seg 2 1 name "$session_name" "${BOLD}${FG_CYAN}${session_name}${RESET}"
+if [ -n "$session_name" ]; then
+  clip name_cut "$session_name"
+  say l "$DIM" "session: "
+  say sml "${BOLD}${FG_CYAN}" "$session_name"; say c "${BOLD}${FG_CYAN}" "$name_cut"
+  seg 2 1 name
+fi
 
-# Session ID: the first 8 characters of the ID that claude --resume, the transcript's
-# file name and Loki's session_id label all use. With Loki behind Grafana's datasource
-# proxy it is a link to Grafana Explore, showing this session's events from its start.
+# Session ID: the first 8 characters of the ID that the transcript's file name and Loki's
+# session_id label use, enough to tell sessions apart, though claude --resume takes only the
+# whole ID. With Loki behind Grafana's datasource proxy it is a link to Grafana Explore,
+# showing this session's events from its start.
 if [[ $session_id =~ ^[0-9a-f-]{8,}$ ]]; then
-  sid_ren="${DIM}id:${RESET}${FG_CYAN}${session_id:0:8}${RESET}"
   if [ -n "$grafana_url" ]; then
-    explore="${grafana_url}/explore?schemaVersion=1&orgId=1&panes=%7B%22sl%22%3A%7B%22datasource%22%3A%22${grafana_ds}%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22claude-code%5C%22%7D%20%7C%20session_id%3D%5C%22${session_id}%5C%22%22%2C%22queryType%22%3A%22range%22%2C%22editorMode%22%3A%22code%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22${grafana_ds}%22%7D%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${born}000%22%2C%22to%22%3A%22now%22%7D%7D%7D"
-    sid_ren="${ESC}]8;;${explore}${BEL}${sid_ren}${ESC}]8;;${BEL}"
+    LINK="${grafana_url}/explore?schemaVersion=1&orgId=1&panes=%7B%22sl%22%3A%7B%22datasource%22%3A%22${grafana_ds}%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22claude-code%5C%22%7D%20%7C%20session_id%3D%5C%22${session_id}%5C%22%22%2C%22queryType%22%3A%22range%22%2C%22editorMode%22%3A%22code%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22${grafana_ds}%22%7D%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${born}000%22%2C%22to%22%3A%22now%22%7D%7D%7D"
   fi
-  seg 2 2 id "id:${session_id:0:8}" "$sid_ren"
+  say s "$DIM" "id:"; say m "$DIM" "session "; say l "$DIM" "session ID "
+  say sml "$FG_CYAN" "${session_id:0:8}"
+  seg 2 2 id
 fi
 
 # Vim mode (if active). settings.json sets hideVimModeIndicator so this is the
@@ -1198,47 +1427,51 @@ if [ -n "$vim_mode" ]; then
     NORMAL) vim_color="${BG_YELLOW}${ESC}[30m" ;;
     *)      vim_color="${BG_RED}${ESC}[30m" ;;
   esac
-  seg 2 0 vim " ${vim_mode} " "${vim_color} ${vim_mode} ${RESET}"
+  say sml "$vim_color" " ${vim_mode} "; seg 2 0 vim
 fi
 
 # Model · effort · fast mode · thinking
 if [ -n "$model_name" ]; then
-  model_vis="$model_name"
-  model_ren="${FG_BLUE}${model_name}${RESET}"
+  say sml "$FG_BLUE" "$model_name"
   if [ -n "$effort" ]; then
     case "$effort" in
-      max)        effort_color="$FG_RED" ;;
-      xhigh)      effort_color="$FG_YELLOW" ;;
-      high)       effort_color="$FG_WHITE" ;;
-      medium|low) effort_color="$FG_GREEN" ;;
-      *)          effort_color="$FG_WHITE" ;;
+      max)        effort_color=$FG_RED ;;
+      xhigh)      effort_color=$FG_YELLOW ;;
+      medium|low) effort_color=$FG_GREEN ;;
+      *)          effort_color="" ;;
     esac
-    model_vis="${model_vis} · effort:${effort}"
-    model_ren="${model_ren} ${DOT} ${effort_color}effort:${effort}${RESET}"
+    say sml "$DIM" " · "; say s "$effort_color" "effort:${effort}"; say ml "$effort_color" "${effort} effort"
   fi
   if [ "$fast_mode" = "true" ]; then
-    model_vis="${model_vis} · ⚡fast"
-    model_ren="${model_ren} ${DOT} ${FG_YELLOW}⚡fast${RESET}"
+    say sml "$DIM" " · "; say sm "$FG_YELLOW" "${ICON[fast]}fast"; say l "$FG_YELLOW" "${ICON[fast]} fast mode"
   fi
   if [ "$thinking" = "true" ]; then
-    model_vis="${model_vis} · 🧠"
-    model_ren="${model_ren} ${DOT} 🧠"
+    say sml "$DIM" " · "; say sml "" "${ICON[thinking]}"; say l "" " thinking"
   fi
-  seg 2 0 model "$model_vis" "$model_ren"
+  seg 2 0 model
 fi
 
 # Agent name (when running with --agent)
-[ -n "$agent_name" ] && seg 2 0 agent "agent:${agent_name}" "${FG_CYAN}agent:${agent_name}${RESET}"
+if [ -n "$agent_name" ]; then
+  say s "$FG_CYAN" "agent:"; say ml "$DIM" "agent "; say sml "$FG_CYAN" "$agent_name"; seg 2 0 agent
+fi
 
 # Remote control active
-[ -n "$remote_sid" ] && seg 2 1 remote "remote" "${FG_MAGENTA}remote${RESET}"
+if [ -n "$remote_sid" ]; then
+  say sml "$FG_MAGENTA" "remote"; say ml "$FG_MAGENTA" " control"; say l "$FG_MAGENTA" " on"; seg 2 1 remote
+fi
 
 # Output style (only when non-default)
-[ -n "$out_style" ] && [ "$out_style" != "default" ] && \
-  seg 2 2 style "style:${out_style}" "${DIM}style:${out_style}${RESET}"
+if [ -n "$out_style" ] && [ "$out_style" != "default" ]; then
+  say s "$DIM" "style:"; say m "$DIM" "style "; say l "$DIM" "output style "
+  say sml "$DIM" "$out_style"; seg 2 2 style
+fi
 
 # Claude Code version
-[ -n "$cc_version" ] && seg 2 1 version "v${cc_version}" "${DIM}v${cc_version}${RESET}"
+if [ -n "$cc_version" ]; then
+  say s "$DIM" "v"; say m "$DIM" "CC v"; say l "$DIM" "Claude Code "; say sml "$DIM" "$cc_version"
+  seg 2 1 version
+fi
 
 # ══ LINE 3: this session ══════════════════════════════════════════════════
 
@@ -1295,60 +1528,68 @@ find_window() {   # <used %, a whole number> → win and compact_at, empty when 
 # the whole 1M window at the standard rate.
 declare win_h full_h             # set by window_label, which ShellCheck cannot follow
 if [ -n "$used_pct" ]; then
-  bar=$(progress_bar "$used_pct")
   color=$(color_by_pct "$used_pct")
   printf -v pct_str '%.0f' "$used_pct" 2>/dev/null || pct_str=$used_pct
-  ctx_vis="ctx $(printf '%*s' 10 '') ${pct_str}%"
-  ctx_ren="${DIM}ctx${RESET} ${bar} ${color}${pct_str}%${RESET}"
+  say s "$DIM" "ctx "; say ml "$DIM" "context "
+  say sml "$color" "$(progress_bar "$used_pct") ${pct_str}%"
   if [ "${ctx_tokens:-0}" -gt 0 ] 2>/dev/null; then
     tok_h=$(humanize_tokens "$ctx_tokens")
-    ctx_vis="${ctx_vis} ${tok_h}"
-    ctx_ren="${ctx_ren} ${color}${tok_h}${RESET}"
+    say s "" " "; say ml "$DIM" " · "; say sml "$color" "$tok_h"
   fi
   [ -n "$ac_off" ] || find_window "$pct_str"
   if [[ $ctx_size =~ ^[1-9][0-9]*$ ]]; then
     window_label full_h "$ctx_size"
     window_label win_h "${win:-$ctx_size}"
-    ctx_vis="${ctx_vis} / ${win_h}"
-    ctx_ren="${ctx_ren}${DIM} / ${win_h}${RESET}"
+    say s "$DIM" " / ${win_h}"; say ml "$DIM" " of ${win_h}"; say l "$DIM" " tokens"
   fi
-  seg 3 0 context "$ctx_vis" "$ctx_ren"
+  seg 3 0 context
   # A resumed session counts against the whole window until its first reply, which is also
   # when prompt_cache appears, so its compaction point waits for that. It hardly ever
   # changes, so on a narrow line it drops with the extras, ahead of the cost and the cache.
   if [ -n "$ac_off" ]; then
-    seg 3 1 context.compact "· auto-compact off" "${DOT} ${DIM}auto-compact off${RESET}" glue 2
+    say sml "$DIM" "· auto-compact off"; seg 3 1 context.compact glue 2
   elif [ -n "$compact_at" ] && [ -n "$pc_observed" ]; then
-    at_h=$(humanize_tokens "$compact_at")
-    seg 3 1 context.compact "· compacts ~${at_h}" "${DOT} ${DIM}compacts${RESET} ~${at_h}" glue 2
+    say s "$DIM" "· compacts"; say m "$DIM" "· compacts at"; say l "$DIM" "· auto-compacts at"
+    say sml "" " ~$(humanize_tokens "$compact_at")"
+    seg 3 1 context.compact glue 2
   fi
   if [ "${ctx_tokens:-0}" -gt 0 ] 2>/dev/null && [ "${ctx_size:-0}" -gt 0 ] 2>/dev/null; then
     full_pct=$(( (ctx_tokens * 100 + ctx_size / 2) / ctx_size ))   # rounded, like used_percentage
-    [ "$full_pct" != "$pct_str" ] &&
-      seg 3 3 context.share "(${full_pct}% of ${full_h})" "${DIM}(${full_pct}% of ${full_h})${RESET}" glue
+    if [ "$full_pct" != "$pct_str" ]; then
+      say sm "$DIM" "(${full_pct}% of ${full_h})"; say l "$DIM" "(${full_pct}% of the ${full_h} window)"
+      seg 3 3 context.share glue
+    fi
   fi
   # Growth: what the last request added, the tokens it sent uncached or wrote to the
   # cache. A tool result that bloats the context shows here first. After a cache miss
   # or a compaction it is the whole context, which the cache segment explains.
   if [ "${ctx_new:-0}" -gt 0 ] 2>/dev/null; then
-    new_h=$(humanize_tokens "$ctx_new")
-    seg 3 2 context.growth "+${new_h}" "${DIM}+${new_h}${RESET}" glue
+    say l "$DIM" "· last request "; say sml "$DIM" "+$(humanize_tokens "$ctx_new")"
+    seg 3 2 context.growth glue
   fi
 fi
 
+# The session's cost, its time open and its time in the API, as whole millionths of a dollar
+# and whole milliseconds, for Bash to reckon with
+printf -v cost_u '%.0f' "${cost_usd:-0}e6" 2>/dev/null || cost_u=0
+dur=$dur_ms api=$api_ms
+[[ $dur =~ ^[0-9]+$ ]] || dur=0
+[[ $api =~ ^[0-9]+$ ]] || api=0
+
 # Session cost + burn rate (Claude Code's own per-model-priced figure)
 if [ -n "$cost_usd" ]; then
-  cost_str=$(awk -v c="$cost_usd" 'BEGIN { if (c < 1) printf "$%.3f", c; else printf "$%.2f", c }')
-  cost_vis="$cost_str"; cost_ren="${BOLD}${FG_WHITE}${cost_str}${RESET}"
+  if (( cost_u < 1000000 )); then printf -v cost_str '$%.3f' "$cost_usd"
+  else printf -v cost_str '$%.2f' "$cost_usd"; fi
+  say m "$DIM" "session "; say l "$DIM" "session cost "; say sml "$BOLD" "$cost_str"
   # Burn rate only once the session is >5 min old (avoids silly extrapolation)
-  if [ -n "$dur_ms" ] && awk -v d="$dur_ms" 'BEGIN { exit !(d >= 300000) }'; then
-    burn=$(awk -v c="$cost_usd" -v d="$dur_ms" 'BEGIN { printf "$%.2f/h", c / (d / 3600000) }')
-    cost_vis="${cost_vis} · ${burn}"
-    cost_ren="${cost_ren} ${DOT} ${FG_YELLOW}${burn}${RESET}"
+  if (( dur >= 300000 )); then
+    burn=$(( (cost_u * 720 / dur + 1) / 2 ))                 # in cents an hour, rounded
+    printf -v burn '$%d.%02d/h' $(( burn / 100 )) $(( burn % 100 ))
+    say sml "$DIM" " · "; say ml "$DIM" "avg "; say sml "$FG_YELLOW" "$burn"
   fi
   # Tier 1 beside a subscription's limits; with none (API billing), the cost is what counts
   cost_tier=1; [ -z "${five_pct}${week_pct}${spend_pct}" ] && cost_tier=0
-  seg 3 "$cost_tier" cost "$cost_vis" "$cost_ren"
+  seg 3 "$cost_tier" cost
 fi
 
 # Prompt cache health: session hit ratio, TTL, and a loud warning when cold.
@@ -1356,11 +1597,13 @@ fi
 # Its history follows as a glued detail: misses by cause, the tokens they made
 # Claude Code write again, when the last one was (and what changed, when tools or
 # the system prompt did), then expected rebuilds — compaction and tool-result
-# clearing — which are not misses.
+# clearing — which are not misses. It says what is over, so it is the first to drop.
 pc_shown=""
 idle_min=${CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS:-}        # the context that idle compaction needs
 [[ $idle_min =~ ^[1-9][0-9]{0,9}$ ]] || idle_min=200000
 (( idle_min >= 100000 )) || idle_min=100000
+rc_h=""                                                  # what the next request would re-cache, cold
+if [ -n "$pc_recache" ] && [ "$pc_recache" -gt 0 ] 2>/dev/null; then rc_h=$(humanize_tokens "$pc_recache"); fi
 if [ "$pc_observed" = "true" ]; then
   if [ "$pc_warm" = "false" ]; then
     # Cold because the TTL ran out (expires_at in the past) or because the last
@@ -1369,82 +1612,73 @@ if [ "$pc_observed" = "true" ]; then
     if [ -n "$pc_expires" ] && [ "$pc_expires" -le "$now" ] 2>/dev/null; then cause="expired"
     elif [ -n "$pc_cause" ]; then cause=$pc_cause; pc_detail=""   # shown here, not again below
     else cause="no cache tokens"; fi
-    pc_vis="cache COLD (${cause})"; pc_ren="${BOLD}${FG_RED}cache COLD${RESET} ${DIM}(${cause})${RESET}"
-    # What it costs: the next turn re-caches this many tokens
-    if [ -n "$pc_recache" ] && [ "$pc_recache" -gt 0 ] 2>/dev/null; then
-      rc_h=$(humanize_tokens "$pc_recache")
-      pc_vis="${pc_vis} re-caches ${rc_h}"; pc_ren="${pc_ren} ${FG_YELLOW}re-caches ${rc_h}${RESET}"
+    say l "$DIM" "prompt "; say sml "${BOLD}${FG_RED}" "cache COLD"; say sml "$DIM" " (${cause})"
+    if [ -n "$rc_h" ]; then
+      say l "$DIM" " ·"; say l "$FG_YELLOW" " next request"; say sml "$FG_YELLOW" " re-caches ${rc_h}"
     fi
-    seg 3 0 cache "$pc_vis" "$pc_ren"; pc_shown=1
+    seg 3 0 cache; pc_shown=1
   elif [ -n "$pc_hit" ]; then
-    hit_pct=$(awk -v h="$pc_hit" 'BEGIN { printf "%.0f", h * 100 }')
-    hcolor=$(color_by_pct_inv "$hit_pct")
-    pc_vis="cache ${hit_pct}%"; pc_ren="${DIM}cache${RESET} ${hcolor}${hit_pct}%${RESET}"
+    printf -v hit_pct '%.0f' "${pc_hit}e2" 2>/dev/null || hit_pct=0
+    say l "$DIM" "prompt "; say sml "$DIM" "cache "
+    say sml "$(color_by_pct_inv "$hit_pct")" "${hit_pct}%"; say ml "$DIM" " hits"
     # Under 10 minutes of TTL left, the countdown matters more than the TTL label. A long
     # conversation left alone is compacted first, about 5 minutes before a 1-hour TTL runs
     # out (31 times, 54 to 56 minutes after the last request), so it counts down to that.
-    warn="" warn_of="cold in"
+    warn="" warn_of="cold in" re="re-caches " tokens=""
     if [ -n "$pc_expires" ]; then
       left=$(( pc_expires - now ))
       if [ "$pc_ttl" = 1h ] && [ "$left" -gt 300 ] && [ "$left" -lt 900 ] &&
          [ "$ac_counts" = true ] && [ -z "$ac_off" ] && [ "$ac_idle" != false ] &&
          [ "${ctx_tokens:-0}" -ge "$idle_min" ] 2>/dev/null; then
-        warn=$(humanize_until $(( pc_expires - 300 ))) warn_of="compacts in"
+        warn=$(humanize_until $(( pc_expires - 300 ))) warn_of="compacts in" re="" tokens=" tokens"
       elif [ "$left" -gt 0 ] && [ "$left" -lt 600 ]; then
         warn=$(humanize_until "$pc_expires")
       fi
     fi
     if [ -n "$warn" ]; then
-      if [ -n "$pc_recache" ] && [ "$pc_recache" -gt 0 ] 2>/dev/null; then
-        warn="${warn} ($(humanize_tokens "$pc_recache"))"     # what going cold would re-cache
-      fi
-      pc_vis="${pc_vis} ${warn_of} ${warn}"; pc_ren="${pc_ren} ${FG_YELLOW}${warn_of} ${warn}${RESET}"
+      say ml "$DIM" " ·"; say sml "$FG_YELLOW" " ${warn_of} ${warn}"
+      if [ -n "$rc_h" ]; then say sm "$FG_YELLOW" " (${rc_h})"; say l "$FG_YELLOW" " (${re}${rc_h}${tokens})"; fi
     elif [ -n "$pc_ttl" ]; then
-      pc_vis="${pc_vis} ${pc_ttl}"; pc_ren="${pc_ren} ${DIM}${pc_ttl}${RESET}"
+      say ml "$DIM" " ·"; say l "$DIM" " lasts"; say sml "$DIM" " ${pc_ttl}"
     fi
-    seg 3 1 cache "$pc_vis" "$pc_ren"; pc_shown=1
+    seg 3 1 cache; pc_shown=1
   fi
 fi
 if [ -n "$pc_shown" ]; then
-  hist_vis=""; hist_ren=""
   if [ "${pc_misses:-0}" -gt 0 ] 2>/dev/null; then
     word="misses"; [ "$pc_misses" -eq 1 ] && word="miss"
-    hist_vis="· ${pc_misses} ${word}"; hist_ren="${DOT} ${FG_YELLOW}${pc_misses} ${word}${RESET}"
-    if [ -n "$pc_causes" ]; then
-      hist_vis="${hist_vis} (${pc_causes})"; hist_ren="${hist_ren} ${DIM}(${pc_causes})${RESET}"
-    fi
+    say sml "$DIM" "· "; say sml "$FG_YELLOW" "${pc_misses} ${word}"; say l "$DIM" "${pc_causes:+ (${pc_causes})}"
     if [ "${pc_miss_tok:-0}" -gt 0 ] 2>/dev/null; then
       mt_h=$(humanize_tokens "$pc_miss_tok")
-      hist_vis="${hist_vis} re-cached ${mt_h}"; hist_ren="${hist_ren} ${FG_YELLOW}re-cached ${mt_h}${RESET}"
+      say s "$DIM" " (${mt_h})"; say ml "$FG_YELLOW" " re-cached ${mt_h}"
     fi
     if [ "${pc_miss_at:-0}" -gt 0 ] 2>/dev/null; then
-      ago="last $(humanize_ago "$pc_miss_at") ago${pc_detail:+ (${pc_detail})}"
-      hist_vis="${hist_vis}, ${ago}"; hist_ren="${hist_ren}${DIM}, ${ago}${RESET}"
+      ago="$(humanize_ago "$pc_miss_at") ago"
+      say m "$DIM" " ${ago}"; say l "$DIM" ", last ${ago}${pc_detail:+ (${pc_detail})}"
     fi
   fi
   if [ "${pc_rebuilds:-0}" -gt 0 ] 2>/dev/null; then
     word="rebuilds"; [ "$pc_rebuilds" -eq 1 ] && word="rebuild"
-    hist_vis="${hist_vis:+${hist_vis} }· ${pc_rebuilds} ${word}"
-    hist_ren="${hist_ren:+${hist_ren} }${DOT} ${DIM}${pc_rebuilds} ${word}${RESET}"
+    [ "${#VIS[@]}" -eq 0 ] || say sml "" " "
+    say sml "$DIM" "· ${pc_rebuilds} ${word}"
   fi
-  [ -n "$hist_vis" ] && seg 3 2 cache.history "$hist_vis" "$hist_ren" glue
+  [ "${#VIS[@]}" -eq 0 ] || seg 3 2 cache.history glue 3
 fi
 
 # Lines added/removed this session
 if [ "${lines_add:-0}" != "0" ] || [ "${lines_del:-0}" != "0" ]; then
-  seg 3 2 diff "+${lines_add:-0}/-${lines_del:-0}" \
-    "${FG_GREEN}+${lines_add:-0}${RESET}${DIM}/${RESET}${FG_RED}-${lines_del:-0}${RESET}"
+  say sml "$FG_GREEN" "+${lines_add:-0}"; say sml "$DIM" "/"; say sml "$FG_RED" "-${lines_del:-0}"
+  say ml "$DIM" " lines"; seg 3 2 diff
 fi
 
 # Session duration + share of wall time spent waiting on the API
-if [ -n "$dur_ms" ] && [ "$dur_ms" != "0" ]; then
-  dur_str=$(humanize_ms "$dur_ms")
-  dur_vis="⏱ ${dur_str}"; dur_ren="${FG_CYAN}⏱ ${dur_str}${RESET}"
-  if [ -n "$api_ms" ] && [ "$api_ms" != "0" ]; then
-    api_pct=$(awk -v a="$api_ms" -v d="$dur_ms" 'BEGIN { printf "%.0f", a * 100 / d }')
-    dur_vis="${dur_vis} (api ${api_pct}%)"; dur_ren="${dur_ren} ${DIM}(api ${api_pct}%)${RESET}"
+if (( dur > 0 )); then
+  say ml "$FG_CYAN" "open "; say sml "$FG_CYAN" "$(humanize_ms "$dur")"
+  if (( api > 0 )); then
+    api_pct=$(( (api * 200 / dur + 1) / 2 ))                 # rounded
+    say sm "$DIM" " (api ${api_pct}%)"; say l "$DIM" " (${api_pct}% waiting on the API)"
   fi
-  seg 3 2 duration "$dur_vis" "$dur_ren"
+  seg 3 2 duration
 fi
 
 # ══ LINE 4: across sessions — cost from Loki, rate limits ═════════════════
@@ -1650,19 +1884,22 @@ fi
 money() { printf -v "$1" '%.2f' "$2" 2>/dev/null || printf -v "$1" '?'; }
 # The names money() sets below, declared because ShellCheck cannot follow printf -v "$1"
 declare m_prompt m_h1 m_today
-# The non-zero parts of a sum, as "(headless 8.51 · aux 0.80)": <name> <value> pairs
+# Says the parts of a sum that are not 0, as "(headless 8.51 · aux 0.80)", from <name> <value>
+# pairs. Fails when there are none.
 split_parts() {
-  parts_vis=""; parts_ren=""
-  local name m
+  local m between="("
   while [ "$#" -ge 2 ]; do
-    name=$1; money m "$2"; shift 2
-    case $m in 0.00|\?) continue ;; esac
-    parts_vis="${parts_vis:+${parts_vis} · }${name} ${m}"
-    parts_ren="${parts_ren:+${parts_ren} ${DOT} }${DIM}${name}${RESET} ${FG_WHITE}${m}${RESET}"
+    money m "$2"
+    case $m in
+      0.00|\?) ;;
+      *) say sml "$DIM" "$between"; between=" · "
+         if [ "$1" = aux ]; then say sm "$DIM" "aux "; say l "$DIM" "background "
+         else say sml "$DIM" "$1 "; fi
+         say sml "" "$m" ;;
+    esac
+    shift 2
   done
-  if [ -n "$parts_vis" ]; then
-    parts_vis="(${parts_vis})"; parts_ren="${DIM}(${RESET}${parts_ren}${DIM})${RESET}"
-  fi
+  [ "$between" != "(" ] && say sml "$DIM" ")"
 }
 # Rate limits: the 5-hour and 7-day windows (+ a gateway's spend limit), each with
 # what Loki counts as spent in it, e.g. "5h:22%(4h30m) $8.54 ≤17%/h out 1h44m". They
@@ -1676,48 +1913,67 @@ split_parts() {
 # Pace: at the rate used so far in the window, when does it reach 100%? A red
 # "out 40m" appears only when that comes before the reset. Early in a window the
 # projection is noise, so it waits 15 min (5h) or 12 h (7d).
-add_limit() {   # <label> <pct> <reset> [<window> <settle> <unit>] [<spend vis> <spend ren>]
-  local label="$1" pct="$2" reset="$3" window="${4:-}" settle="${5:-}" unit="${6:-}"
-  local spend_vis="${7:-}" spend_ren="${8:-}" until_str="" out="" allow="" p=""
+add_limit() {   # <label> <pct> <reset> [<window> <settle> <unit>] [<spend>]
+  local label="$1" pct="$2" reset="$3" window="${4:-}" settle="${5:-}" unit="${6:-}" spend="${7:-}"
+  local words="$1" until_str="" out="" allow="" p="" p_m c
+  case $label in 5h) words="5-hour" ;; 7d) words="7-day" ;; esac
   [ -n "$pct" ] && { printf -v p '%.0f' "$pct" 2>/dev/null || p=""; }
   if [ -z "$p" ]; then                      # no limit figure: the spend on its own
-    [ -n "$spend_vis" ] && seg 4 1 "${label}.spend" "${label} ${spend_vis}" "${DIM}${label}${RESET} ${spend_ren}"
+    if [ -n "$spend" ]; then
+      say s "$DIM" "${label} "; say m "$DIM" "${label} window "; say l "$DIM" "${words} window "
+      say sml "" "$spend"; say l "$DIM" " spent"
+      seg 4 1 "${label}.spend"
+    fi
     return 0
   fi
-  local c; c=$(color_by_pct "$pct")
+  c=$(color_by_pct "$pct")
   [ -n "$reset" ] && until_str=$(humanize_until "$reset")
-  [ -n "$until_str" ] && until_str="(${until_str})"
   if [ -n "$window" ] && [ -n "$reset" ] && [ "$p" -lt 100 ] 2>/dev/null; then
     local left=$(( reset - now )) elapsed t
     if [ "$left" -gt 0 ]; then
-      allow=$(awk -v p="$pct" -v l="$left" -v u="$unit" 'BEGIN {
-        a = (100 - p) * u / l; if (a >= 100) exit
-        if (a >= 10) printf "%.0f", a; else printf "%.1f", a }')
+      # In thousandths of a %: a whole number of % from 10 up, one decimal below
+      printf -v p_m '%.0f' "${pct}e3" 2>/dev/null || p_m=100000
+      allow=$(( ((100000 - p_m) * unit * 2 / left + 1) / 2 ))
+      if   (( allow >= 100000 )); then allow=""
+      elif (( allow >= 10000 )); then allow=$(( (allow + 500) / 1000 ))
+      else allow=$(( allow + 50 )); printf -v allow '%d.%d' $(( allow / 1000 )) $(( allow % 1000 / 100 )); fi
       elapsed=$(( window - left ))
       if [ "$p" -gt 0 ] && [ "$elapsed" -ge "$settle" ]; then
         t=$(( elapsed * (100 - p) / p ))
-        [ "$t" -lt "$left" ] && out="out $(humanize_until $(( now + t + 60 )))"
+        [ "$t" -lt "$left" ] && out=$(humanize_until $(( now + t + 60 )))
       fi
     fi
   fi
-  seg 4 0 "$label" "${label}:${p}%${until_str}" \
-    "${DIM}${label}:${RESET}${c}${p}%${RESET}${DIM}${until_str}${RESET}"
-  [ -n "$spend_vis" ] && seg 4 1 "${label}.spend" "$spend_vis" "$spend_ren" glue
+  say s "$DIM" "${label}:"; say m "$DIM" "${label} limit "; say l "$DIM" "${words} limit "
+  say sml "$c" "${p}%"
+  if [ -n "$until_str" ]; then
+    say s "$DIM" "(${until_str})"; say m "$DIM" " · resets ${until_str}"; say l "$DIM" " · resets in ${until_str}"
+  fi
+  seg 4 0 "$label"
+  if [ -n "$spend" ]; then
+    say ml "$DIM" "· "; say sml "" "$spend"; say l "$DIM" " spent"
+    seg 4 1 "${label}.spend" glue
+  fi
   if [ -n "$allow" ]; then
     local per="/h"; [ "$unit" = 86400 ] && per="/d"
-    seg 4 2 "${label}.allowance" "≤${allow}%${per}" "${DIM}≤${allow}%${per}${RESET}" glue
+    say ml "$DIM" "· "; say l "$DIM" "lasts at "; say sml "$DIM" "≤${allow}%${per}"
+    seg 4 2 "${label}.allowance" glue
   fi
-  [ -n "$out" ] && seg 4 0 "${label}.out" "$out" "${BOLD}${FG_RED}${out}${RESET}" glue
+  if [ -n "$out" ]; then
+    say ml "$DIM" "· "; say l "${BOLD}${FG_RED}" "runs "; say s "${BOLD}${FG_RED}" "out ${out}"
+    say ml "${BOLD}${FG_RED}" "out in ${out}"
+    seg 4 0 "${label}.out" glue
+  fi
 }
-# A window's Loki sum as add_limit's <spend vis> <spend ren>, "≥" when Loki is behind
+# A window's Loki sum as add_limit's <spend>, "≥" when Loki is behind
 window_spend() {
-  spend_vis=""; spend_ren=""
+  spend=""
   [ -n "$1" ] || return 0
   local m; money m "$1"
-  spend_vis="${ge}\$${m}"; spend_ren="${FG_WHITE}${ge}\$${m}${RESET}"
+  spend="${ge}\$${m}"
 }
 if [ -n "$loki_err" ]; then
-  seg 4 0 telemetry "⚠ ${loki_err}" "${BOLD}${FG_RED}⚠ ${loki_err}${RESET}"
+  say sml "${BOLD}${FG_RED}" "${ICON[warning]} ${loki_err}"; seg 4 0 telemetry
   add_limit "5h" "$five_pct" "$five_reset" 18000 900 3600
   add_limit "7d" "$week_pct" "$week_reset" 604800 43200 86400
   add_limit "spend" "$spend_pct" "$spend_reset"
@@ -1729,35 +1985,42 @@ else
   if [ -n "$l_prompt" ]; then
     money m_prompt "$l_prompt"
     printf -v n_req '%.0f' "$l_prompt_n" 2>/dev/null || n_req=0
-    seg 4 1 prompt "prompt ${ge}\$${m_prompt} · ${n_req} req" \
-      "${DIM}prompt${RESET} ${FG_WHITE}${ge}\$${m_prompt}${RESET} ${DOT} ${DIM}${n_req} req${RESET}"
-    split_parts agents "$l_prompt_agents" aux "$l_prompt_aux"
-    [ -n "$parts_vis" ] && seg 4 2 prompt.parts "$parts_vis" "$parts_ren" glue
+    word="requests"; [ "$n_req" -eq 1 ] && word="request"
+    say l "$DIM" "this "; say sml "$DIM" "prompt "; say sml "" "${ge}\$${m_prompt}"
+    say s "$DIM" " · ${n_req} req"; say ml "$DIM" " · ${n_req} ${word}"
+    seg 4 1 prompt
+    if split_parts agents "$l_prompt_agents" aux "$l_prompt_aux"; then seg 4 2 prompt.parts glue; fi
   fi
   money m_h1 "$l_h1"
-  [ "$m_h1" != "0.00" ] && seg 4 2 hour "🔥 ${ge}\$${m_h1}/h" "${FG_YELLOW}🔥 ${ge}\$${m_h1}/h${RESET}"
+  if [ "$m_h1" != "0.00" ]; then
+    say ml "$DIM" "last hour "; say sml "$FG_YELLOW" "${ge}\$${m_h1}"; say s "$FG_YELLOW" "/h"
+    seg 4 2 hour
+  fi
   window_spend "$l_w5h"
-  add_limit "5h" "$five_pct" "$five_reset" 18000 900 3600 "$spend_vis" "$spend_ren"
+  add_limit "5h" "$five_pct" "$five_reset" 18000 900 3600 "$spend"
   if want today; then
     money m_today "$l_today"
+    say sml "$DIM" "today "; say sml "" "${ge}\$${m_today}"
     if [ -n "$behind" ]; then
-      seg 4 0 today "today ≥\$${m_today} ⚠ loki −\$${behind}" \
-        "${DIM}today${RESET} ${FG_WHITE}≥\$${m_today}${RESET} ${FG_YELLOW}⚠ loki −\$${behind}${RESET}"
-    else
-      seg 4 0 today "today \$${m_today}" "${DIM}today${RESET} ${FG_WHITE}\$${m_today}${RESET}"
+      say sml "$FG_YELLOW" " ${ICON[warning]} "
+      say sm "$FG_YELLOW" "loki −\$${behind}"; say l "$FG_YELLOW" "Loki is \$${behind} behind"
     fi
-    split_parts headless "$l_today_headless" agents "$l_today_agents" aux "$l_today_aux"
-    [ -n "$parts_vis" ] && seg 4 1 today.parts "$parts_vis" "$parts_ren" glue
+    seg 4 0 today
+    if split_parts headless "$l_today_headless" agents "$l_today_agents" aux "$l_today_aux"; then
+      seg 4 1 today.parts glue
+    fi
   fi
   window_spend "$l_w7d"
-  add_limit "7d" "$week_pct" "$week_reset" 604800 43200 86400 "$spend_vis" "$spend_ren"
+  add_limit "7d" "$week_pct" "$week_reset" 604800 43200 86400 "$spend"
   add_limit "spend" "$spend_pct" "$spend_reset"
   # API errors in the last hour, any session: 429 is the rate limit, 529 an overload
   printf -v n_err '%.0f' "$l_err" 2>/dev/null || n_err=0
   if [ "$n_err" -gt 0 ] 2>/dev/null; then
     word="errors"; [ "$n_err" -eq 1 ] && word="error"
-    err_vis="⚠ ${n_err} API ${word}/1h${err_codes:+ (${err_codes})}"
-    seg 4 0 errors "$err_vis" "${BOLD}${FG_RED}${err_vis}${RESET}"
+    say sml "${BOLD}${FG_RED}" "${ICON[warning]} ${n_err} API ${word}"
+    say sm "${BOLD}${FG_RED}" "/1h"; say l "${BOLD}${FG_RED}" " in the last hour"
+    say sml "${BOLD}${FG_RED}" "${err_codes:+ (${err_codes})}"
+    seg 4 0 errors
   fi
 fi
 
@@ -1774,13 +2037,12 @@ if [ -f "$UPD_NOTICE" ]; then
   IFS='|' read -r upd_level upd_text _ < "$UPD_NOTICE" || true
   upd_text=${upd_text//[[:cntrl:]]/}         # no control characters to the terminal
   if [ "$upd_age" -gt 259200 ]; then
-    upd_stale="update check stale ($(( upd_age / 86400 ))d)"
-    seg 4 1 notice "$upd_stale" "${FG_YELLOW}${upd_stale}${RESET}"
+    say sml "$FG_YELLOW" "update check stale ($(( upd_age / 86400 ))d)"; seg 4 1 notice
   elif [ -n "$upd_text" ]; then
     case "$upd_level" in
-      security) seg 4 0 notice "⚠ ${upd_text}" "${BOLD}${FG_RED}⚠ ${upd_text}${RESET}" ;;
-      pending)  seg 4 0 notice "$upd_text" "${FG_YELLOW}${upd_text}${RESET}" ;;
-      *)        seg 4 2 notice "$upd_text" "${DIM}${upd_text}${RESET}" ;;
+      security) say sml "${BOLD}${FG_RED}" "${ICON[warning]} ${upd_text}"; seg 4 0 notice ;;
+      pending)  say sml "$FG_YELLOW" "$upd_text"; seg 4 0 notice ;;
+      *)        say sml "$DIM" "$upd_text"; seg 4 2 notice ;;
     esac
   fi
 fi
@@ -1789,9 +2051,11 @@ fi
 # The layout's lists become rows of names: a segment with its details after it, and a line's
 # name as those of its segments that no list names. A config problem comes first, whatever
 # the config hides: on a row above the columns, or leading the first row. Columns that do not
-# fit become rows, packed at the levels whose own layout is. Each row is fitted by itself,
-# and breaks at its fill where not even its essentials fit; packing then joins consecutive
-# ones while they fit. Drawing comes last, so what it lets back in never costs a line.
+# fit become rows, packed at the levels whose own layout is. Each row is fitted by itself.
+# Where not even its essentials fit, it breaks at its fill, or else goes on in a row of its
+# own, as long as that leaves them within MAX_ROWS; a config problem gets one in any case.
+# Packing then joins consecutive rows while they fit. Drawing comes last, so what it lets back
+# in never costs a line.
 ROWS=()
 for list in "${LISTS[@]}"; do
   row=""
@@ -1804,11 +2068,11 @@ for list in "${LISTS[@]}"; do
       done
     fi
   done
-  ROWS+=("$row")
+  [ -z "$row" ] || ROWS+=("$row")
 done
 prob="" prob_ren=""
 if [ "${#PROBLEMS[@]}" -gt 0 ]; then
-  printf -v prob '%s; ' "${PROBLEMS[@]}"; prob="⚠ ${prob%; }"
+  printf -v prob '%s; ' "${PROBLEMS[@]}"; prob="${ICON[warning]} ${prob%; }"
   prob_ren="${BOLD}${FG_YELLOW}${prob}${RESET}"
 fi
 if [ "$KIND" = columns ]; then
@@ -1822,20 +2086,24 @@ fi
 if [ -n "$prob" ]; then
   text_width "$prob"
   S_TEXT[problem]=$prob_ren S_WIDE[problem]=$TEXT_W S_DROP[problem]=0 S_GLUE[problem]=""
-  ROWS[0]="problem ${ROWS[0]:-}"
+  ROWS[0]=" problem${ROWS[0]:-}"
 fi
 out_l=() out_w=()
 while [ "${#ROWS[@]}" -gt 0 ]; do
   row=${ROWS[0]} ROWS=("${ROWS[@]:1}")
   fit "$row"
-  if [ "$ROW_W" -gt "$LIMIT" ] && [[ $row == *" fill "* ]]; then
-    ROWS=("${row%% fill *}" "${row#* fill }" "${ROWS[@]}"); continue
+  if [ "$ROW_W" -gt "$LIMIT" ]; then
+    if [[ $row == *" fill "* ]]; then
+      ROWS=("${row%% fill *}" " ${row#* fill }" "${ROWS[@]}"); continue
+    elif [[ $row == " problem "* ]] || (( ${#out_l[@]} + ${#ROWS[@]} + 2 <= MAX_ROWS )); then
+      if break_row "$row"; then ROWS=("$HEAD" "$REST" "${ROWS[@]}"); continue; fi
+    fi
   fi
   [ "$ROW_W" -gt 0 ] || continue
   [ "$ROW_FILLS" -eq 0 ] || ROW_W=$LIMIT                    # its fills take what it leaves over
   if [ "$KIND" = pack ] && [ "${#out_l[@]}" -gt 0 ] &&
      [ $(( out_w[-1] + 3 + ROW_W )) -le "$LIMIT" ]; then
-    out_l[-1]+=" + $row" out_w[-1]=$(( out_w[-1] + 3 + ROW_W ))
+    out_l[-1]+=" +$row" out_w[-1]=$(( out_w[-1] + 3 + ROW_W ))
   else
     out_l+=("$row") out_w+=("$ROW_W")
   fi

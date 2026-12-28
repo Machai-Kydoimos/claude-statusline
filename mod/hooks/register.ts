@@ -4,8 +4,8 @@ import { agentRow } from './agent-row'
 
 // /sl: how much the claude-statusline status line shows, changed with no model turn and
 // nothing sent to the model. Bare, it opens Claude Code's own picker over the four
-// levels; with arguments it sets the level, the layout and show keys directly. The
-// statusline script owns its config file: this runs its --json and --set, so the names,
+// levels; with arguments it sets the level, the layout, the wording and show keys directly.
+// The statusline script owns its config file: this runs its --json and --set, so the names,
 // the checks and the file's format live in one place.
 
 const LEVELS = ['minimal', 'lean', 'standard', 'full'] as const
@@ -33,6 +33,14 @@ const LAYOUT_ABOUT: Record<string, string> = {
 const isKnown = (layout: string) => Object.hasOwn(LAYOUT_ABOUT, layout)
 const COLUMNS_FROM = 120 // terminal columns; with fewer, a session's essentials may not fit
 
+// The wordings, each with the same limit put its way
+const WORDING_ABOUT: Record<string, string> = {
+  long: '5-hour limit 31% · resets in 4h20m, and shorter where a row has no room for that.',
+  medium: '5h limit 31% · resets 4h20m, and shorter where a row has no room for that.',
+  short: '5h:31%(4h20m), however wide the terminal.',
+}
+const NO_WORDINGS = 'the installed statusline.sh has one wording: install a newer one with tools/install.sh'
+
 // What `statusline.sh --json` prints
 type Segment = {
   name: string
@@ -51,11 +59,13 @@ type Config = {
   level_from: 'config' | 'default' | 'STATUSLINE_LEVEL'
   layout: string
   layout_from: 'config' | 'level'
+  wording?: string // since 1.4.0
   loki: string | null
   show: Record<string, boolean>
   levels: string[]
   layouts?: string[] // since 1.1.0
   layouts_about?: Record<string, string> // since 1.2.0
+  wordings?: string[] // since 1.4.0
   lines: string[]
   groups: Record<string, string[]>
   segments: Segment[]
@@ -73,6 +83,7 @@ const HELP = [
   "  /sl reset cost          back to the level's choice; /sl reset alone: all of them",
   "  /sl split               set the layout, by its name: the script's or your own",
   "  /sl layout              pick the layout; /sl layout default: back to the level's own",
+  '  /sl medium              set the wording: long, medium or short (/sl wording: pick it)',
   '  /sl list                what each line shows and hides; /sl list all: the full table',
   'A name is a line (where, session, usage, account), a group (money, limits), a segment',
   "(cache) or a segment's detail (5h.spend). Several at once: /sl lean +cost -today",
@@ -120,7 +131,7 @@ export const register: Register = (on, { agent_rows: hasAgentRows }) => {
     await $.command.register({
       name: 'sl',
       description: 'Status line: how much it shows (bare: pick a level)',
-      argumentHint: '[level | layout | show|hide|reset <name>... | list | help]',
+      argumentHint: '[level | layout | wording | show|hide|reset <name>... | list | help]',
       immediate: true,
     })
 
@@ -172,12 +183,7 @@ async function sl($: EngineInterface, args: string, view: View): Promise<Answer>
   }
 
   const asked = words.length === 0 ? await fromPicker($, before) : plan(words, before)
-  const planned =
-    'ask' in asked
-      ? asked.ask === 'reset'
-        ? await confirmReset($, before)
-        : await pickLayout($, before)
-      : asked
+  const planned = 'ask' in asked ? await decide($, asked.ask, before) : asked
   if ('error' in planned) return answer(planned.error)
   if (planned.ops.length === 0) return answer('unchanged.')
 
@@ -195,7 +201,7 @@ async function sl($: EngineInterface, args: string, view: View): Promise<Answer>
 // ── Reading the arguments ────────────────────────────────────────────────────
 
 type Settled = { ops: string[] } | { error: string }
-type Plan = Settled | { ask: 'reset' | 'layout' }
+type Plan = Settled | { ask: 'reset' | 'layout' | 'wording' }
 
 function names(config: Config): string[] {
   return [...config.lines, ...Object.keys(config.groups), ...config.segments.map(s => s.name)]
@@ -205,27 +211,30 @@ function layouts(config: Config): string[] {
   return config.layouts ?? ['lines', 'compact']
 }
 
-// Levels, layouts (by name, or as layout <how>), verbs that apply to the names after them
-// (show, hide, reset), +name and -name, in any mix: /sl lean columns, /sl lean show cost
-// hide today, /sl lean +cost -today.
+// Levels, layouts and wordings (by name, or as layout <how> and wording <how>), verbs that apply
+// to the names after them (show, hide, reset), +name and -name, in any mix: /sl lean columns,
+// /sl lean show cost hide today, /sl lean short +cost -today.
 function plan(words: readonly string[], config: Config): Plan {
   const known = new Set(names(config))
-  const hows = layouts(config)
+  const choices = { layout: layouts(config), wording: config.wordings ?? [] }
   const ops: string[] = []
   let verb = ''
-  let isLayoutNext = false
+  let setting: keyof typeof choices | '' = '' // the one that the next word is for
   for (const word of words.map(w => w.toLowerCase())) {
-    if (isLayoutNext) {
-      isLayoutNext = false
+    if (setting) {
+      const hows = choices[setting]
       if (word !== 'default' && !hows.includes(word)) {
-        return { error: outdated(word, config) ?? `the layout is ${hows.join(', ')} or default, not ${word}` }
+        return { error: outdated(word, config) ?? `the ${setting} is ${hows.join(', ')} or default, not ${word}` }
       }
-      ops.push(`layout=${word === 'default' ? '' : word}`)
+      ops.push(`${setting}=${word === 'default' ? '' : word}`)
+      setting = ''
       continue
     }
-    // Not after hide or reset, which would ask for the opposite
-    if ((verb === '' || verb === 'show') && hows.includes(word)) {
-      ops.push(`layout=${word}`)
+    // Not after hide or reset, which would ask for the opposite. A layout goes first, since one
+    // of one's own may have a wording's name.
+    const named = (['layout', 'wording'] as const).find(key => choices[key].includes(word))
+    if (named && (verb === '' || verb === 'show')) {
+      ops.push(`${named}=${word}`)
       verb = ''
       continue
     }
@@ -238,22 +247,25 @@ function plan(words: readonly string[], config: Config): Plan {
       verb = word
       continue
     }
-    if (word === 'layout') {
-      isLayoutNext = true
+    if (word === 'layout' || word === 'wording') {
+      if (word === 'wording' && !config.wordings) return { error: NO_WORDINGS }
+      setting = word
       continue
     }
     const sign = word[0] === '+' ? 'show' : word[0] === '-' || word[0] === '−' ? 'hide' : ''
     const name = sign ? word.slice(1) : word
     const how = sign || verb
     if (!how) {
-      const candidates = [...LEVELS, ...hows, 'show', 'hide', 'reset', 'layout', 'list', 'help']
+      const others = ['show', 'hide', 'reset', 'layout', 'wording', 'list', 'help']
 
-      return { error: outdated(word, config) ?? unknown(word, candidates) }
+      return {
+        error: outdated(word, config) ?? unknown(word, [...LEVELS, ...choices.layout, ...choices.wording, ...others]),
+      }
     }
     if (!known.has(name)) return { error: unknown(name, [...known]) }
     ops.push(`${name}=${how === 'show' ? 'true' : how === 'hide' ? 'false' : ''}`)
   }
-  if (isLayoutNext) return { ask: 'layout' }
+  if (setting) return { ask: setting }
   if (verb === 'reset' && words.length === 1) return { ask: 'reset' }
   if (verb && ops.length === 0) return { error: `${verb} what? A name follows it: /sl ${verb} cache` }
 
@@ -264,8 +276,10 @@ function isLevel(word: string): word is Level {
   return (LEVELS as readonly string[]).includes(word)
 }
 
-// A layout this plugin knows and the installed script does not: the plugin updated first
+// A layout or a wording this plugin knows and the installed script does not: the plugin updated
+// first
 function outdated(word: string, config: Config): string | undefined {
+  if (Object.hasOwn(WORDING_ABOUT, word) && !config.wordings) return NO_WORDINGS
   if (!isKnown(word) || layouts(config).includes(word)) return undefined
 
   return `the installed statusline.sh has no ${word} layout: install a newer one with tools/install.sh`
@@ -318,6 +332,13 @@ async function ask(
   }
 }
 
+async function decide($: EngineInterface, on: 'reset' | 'layout' | 'wording', config: Config): Promise<Settled> {
+  if (on === 'reset') return confirmReset($, config)
+  if (on === 'layout') return pickLayout($, config)
+
+  return pickWording($, config)
+}
+
 async function fromPicker($: EngineInterface, config: Config): Promise<Plan> {
   const picked = await ask(
     $,
@@ -349,8 +370,25 @@ async function pickLayout($: EngineInterface, config: Config): Promise<Settled> 
   })
   options.push({ label: 'default', description: `The level's own: ${own} for ${config.level}.` })
   const picked = await askInPages($, `How should the status line stand? Now: ${config.layout}.`, options)
+
+  return settle('layout', picked, config)
+}
+
+async function pickWording($: EngineInterface, config: Config): Promise<Settled> {
+  const options = (config.wordings ?? []).toReversed().map(label => {
+    const about = WORDING_ABOUT[label] ?? ''
+
+    return { label, description: label === config.wording ? `${about} (now)`.trim() : about }
+  })
+  const picked = await askInPages($, `How should the status line be worded? Now: ${config.wording ?? ''}.`, options)
+
+  return settle('wording', picked, config)
+}
+
+// A pick, or the words typed under Other, as an argument of that name
+function settle(setting: 'layout' | 'wording', picked: string | undefined, config: Config): Settled {
   if (picked === undefined) return { ops: [] }
-  const planned = plan(['layout', picked], config)
+  const planned = plan([setting, picked], config)
 
   return 'ask' in planned ? { ops: [] } : planned
 }
@@ -396,6 +434,7 @@ function summary(before: Config, after: Config): string {
   if (before.layout !== after.layout && isLayoutSet) {
     parts.push(`${after.layout} layout (was ${before.layout})`)
   }
+  if (before.wording !== after.wording) parts.push(`${after.wording} wording (was ${before.wording})`)
   const showing: string[] = []
   const hiding: string[] = []
   const freed: string[] = []
@@ -442,7 +481,9 @@ function overview(config: Config, view: View, home: string): string {
       ? `~${config.config.slice(home.length)}`
       : config.config
     : 'no config file yet'
-  const out = [`${config.level}${from} · ${config.layout} layout · Loki ${config.loki ? 'on' : 'off'} · ${where}`]
+  const wording = config.wording ? ` · ${config.wording} wording` : ''
+  const loki = config.loki ? 'on' : 'off'
+  const out = [`${config.level}${from} · ${config.layout} layout${wording} · Loki ${loki} · ${where}`]
   const placed = config.segments.filter(s => s.placed !== false)
   for (const line of config.lines) {
     const segments = placed.filter(s => s.line === line).toSorted((a, b) => a.tier - b.tier)

@@ -123,6 +123,7 @@ def test_details_go_under_their_segment_before_anything_drops(
 ) -> None:
     """One column short, the widest row hands its details to the row below, two columns in."""
     payload = session("live-2.1.353.json", loki)
+    payload["session_name"] = "statusline"  # a long one would be cut first
     whole = drawn(payload, runtime_dir, loki, ROOMY, layout="columns")
     room = max(map(wcswidth, whole)) + 4
     assert drawn(payload, runtime_dir, loki, (room, 60), layout="columns") == whole
@@ -142,6 +143,7 @@ def test_the_essentials_never_drop_from_columns(
 ) -> None:
     """Whatever the full level loses to fit, all that lean shows is still there."""
     payload = session(fixture, loki)
+    payload["workspace"] |= {"current_dir": "/srv/app", "project_dir": "/srv/app"}  # as it is, cut
     lean = set(words(drawn(payload, runtime_dir, loki, ROOMY, level="lean")))
     for columns in range(100, 181, 8):
         rows = drawn(payload, runtime_dir, loki, (columns, 41), layout="columns")
