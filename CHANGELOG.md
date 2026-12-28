@@ -18,7 +18,7 @@ any of these incompatibly:
 
 What the lines show, and how they look, can change in any release.
 
-## 1.4.0 — 2026-12-27
+## 1.4.0 — 2026-12-28
 
 The status line says what its values are, in plain words where a row has room for them. It ships
 the `/sl` plugin as statusline-levels 1.4.0.
